@@ -42,6 +42,8 @@ def _resolve_tts_family(model_dir: Path) -> str:
         return "fireredtts3"
     if model_type == "breeze":
         return "breeze_tts"
+    if model_type == "lingv3_tts":
+        return "ming_tts"
     if model_type == "moss_tts_delay":
         dir_lower = str(model_dir).lower()
         if "sound_effect" in dir_lower or "sound-effect" in dir_lower:
@@ -52,5 +54,5 @@ def _resolve_tts_family(model_dir: Path) -> str:
     raise ValueError(
         f"Unknown TTS model_type {model_type!r} in {model_dir}. "
         "Supported: fish_qwen3_omni, fish_omni, vibevoice, audiodit, step1, "
-        "dramabox-tts, moss_tts_delay, dots_tts, fireredtts3_base, breeze_tts."
+        "dramabox-tts, moss_tts_delay, dots_tts, fireredtts3_base, breeze_tts, lingv3_tts."
     )

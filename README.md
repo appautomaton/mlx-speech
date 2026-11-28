@@ -78,6 +78,7 @@ guides; weight links open the Hugging Face repositories.
 | [dots.tts MeanFlow](https://github.com/appautomaton/mlx-speech/blob/main/docs/dots-tts.md) | Distilled TTS and waveform streaming | `dots-tts-mf` | [int8 + base](https://huggingface.co/appautomaton/dots-tts-mlx) |
 | [FireRedTTS3 Base](https://github.com/appautomaton/mlx-speech/blob/main/docs/fireredtts3.md) | Multilingual voice cloning at 24 kHz | `fireredtts3-base` | [BF16](https://huggingface.co/appautomaton/fireredtts3-mlx/tree/main/base/mlx-bf16) |
 | [Breeze TTS 2](https://github.com/appautomaton/mlx-speech/blob/main/docs/breeze-tts-2.md) | Voice design, instruction direction, and cloning with waveform streaming | local path | BF16, converted locally² |
+| [Ming-3.0-tts-tiny](https://github.com/appautomaton/mlx-speech/blob/main/docs/ming-3-tts.md) | Multilingual voice cloning, voice design, paralinguistic control, and multi-speaker podcast (44.1 kHz) | local path | [BF16](https://huggingface.co/inclusionAI/Ming-3.0-tts-tiny), loaded directly⁴ |
 
 ### Speech-to-text
 
@@ -129,6 +130,13 @@ convert it with `scripts/convert/qwen3_forced_aligner.py`, and pass the
 converted directory to `align.load()`. The
 [Qwen3-ForcedAligner guide](https://github.com/appautomaton/mlx-speech/blob/main/docs/qwen3-forced-aligner.md)
 covers conversion, inputs, and limits.
+
+⁴ Ming-3.0-tts-tiny loads the unmodified
+[official Hugging Face snapshot](https://huggingface.co/inclusionAI/Ming-3.0-tts-tiny)
+directly in RAM with no conversion step. Pass the local snapshot directory to
+`tts.load()`. See the
+[Ming-3.0-tts-tiny guide](https://github.com/appautomaton/mlx-speech/blob/main/docs/ming-3-tts.md)
+for supported tasks, controls, and defaults.
 
 </details>
 
