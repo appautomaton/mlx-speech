@@ -31,6 +31,7 @@ from mlx_speech.models.ming_tts.prompt import (
     build_multispeaker_prompt_ids,
     build_tts_prompt_ids,
     canonicalize_podcast_script,
+    get_semantic_length,
     normalize_task,
     podcast_frame_bounds_to_decode_steps,
     podcast_generation_frame_bounds,
@@ -40,6 +41,7 @@ from mlx_speech.models.ming_tts.prompt import (
     split_text,
     trim_trailing_silence,
 )
+from mlx_speech.models.ming_tts.prompt import _join
 from mlx_speech.tts._adapters.ming_tts import MingTTSAdapter
 from mlx_speech.tts._registry import _resolve_tts_family
 
@@ -1004,3 +1006,28 @@ def test_freeform_with_reference_uses_its_first_fragment_as_reference(tmp_path: 
         assert out.segments[1].prompt_latent_steps > 0
     finally:
         mx.set_default_device(prev_device)
+
+
+def test_split_text_keeps_spaces_and_absorbs_short_fragments() -> None:
+    """Two departures from upstream: no glued "month,fifty", no lone "Cornered," fragment."""
+    glued = (
+        "Within a single month, fifty-seven banks had moved their dollar books to London, "
+        "and the regulators in Washington could not see a single one of those new accounts."
+    )
+    frags = split_text(glued, 24)
+    assert len(frags) > 1
+    assert " ".join(frags).split() == glued.split(), frags
+    assert _join("He said,", '"No one') == 'He said, "No one'
+    assert _join("Wait,", "[Sigh] the") == "Wait, [Sigh] the"
+    assert _join("En effet,", "économie") == "En effet, économie"
+    assert _join("他说，", "[Sigh]这") == "他说，[Sigh]这"
+
+    orphan = (
+        "Cornered, the bank had no choice but to sell every dollar asset it still held at "
+        "whatever price the market would pay that afternoon in New York."
+    )
+    frags = split_text(orphan, 24)
+    assert all(get_semantic_length(f) >= 5 for f in frags), frags
+    assert frags[0].startswith("Cornered, the bank")
+    assert " ".join(frags).split() == orphan.split()
+

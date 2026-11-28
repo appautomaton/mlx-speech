@@ -890,6 +890,44 @@ def _has_valid_content(text: str) -> bool:
     return any(ch not in ignored for ch in text)
 
 
+_LATIN_START = re.compile(
+    r"^[\"'“‘(\[]*[0-9A-Za-zÀ-ÖØ-öø-ɏḀ-ỿ]"
+)
+
+
+def _join(left: str, right: str) -> str:
+    """Join two pieces of text, keeping the space Latin words need after punctuation.
+
+    A word, a quote, or an inline tag such as ``[Sigh]`` after Latin text takes a space;
+    text after CJK punctuation or characters never does.
+    """
+    latin_left = bool(left) and not left[-1].isspace() and ord(left[-1]) < 0x2E80
+    sep = " " if latin_left and _LATIN_START.match(right) else ""
+    return left + sep + right
+
+
+def _absorb_short_fragments(fragments: list[str], min_length: int) -> list[str]:
+    """Merge every fragment shorter than ``min_length`` units into a neighbor.
+
+    A short piece joins the next one when it leads into it ("Cornered," + clause), or the
+    previous one when it closes a sentence or ends the text. Each piece decodes for at
+    least 13 frames (1.04 s), so a one- or two-word piece would be stretched.
+    """
+    out = list(fragments)
+    idx = 0
+    while len(out) > 1 and idx < len(out):
+        if get_semantic_length(out[idx]) >= min_length:
+            idx += 1
+            continue
+        closes = out[idx].rstrip().endswith(("。", "！", "？", ".", "!", "?"))
+        if idx + 1 < len(out) and not (closes and idx > 0):
+            out[idx : idx + 2] = [_join(out[idx], out[idx + 1])]
+        else:
+            out[idx - 1 : idx + 1] = [_join(out[idx - 1], out[idx])]
+            idx -= 1
+    return out
+
+
 def _append_fragment(
     fragments: list[str], new_text: str, max_len: int, min_tail_length: int
 ) -> list[str]:
@@ -906,8 +944,7 @@ def _append_fragment(
         if last.endswith(("。", "！", "？")) and new_len < min_tail_length:
             fragments.append(new_text)
         else:
-            sep = " " if (not last.endswith(" ") and re.match(r"^[a-zA-Z0-9]", new_text)) else ""
-            fragments[-1] += sep + new_text
+            fragments[-1] = _join(last, new_text)
     else:
         fragments.append(new_text)
     return fragments
@@ -948,7 +985,12 @@ def _split_long_fragment(text_fragment: str, max_len: int) -> list[str]:
 
 
 def split_text(text: str, max_length: int = 24, *, min_tail_length: int = 5) -> list[str]:
-    """Group whole clauses at punctuation with target semantic length ``max_length``."""
+    """Group whole clauses at punctuation with target semantic length ``max_length``.
+
+    Ports upstream ``cut_text_by_semantic_length`` with two fixes: clauses merged across
+    a comma keep the space between Latin words (upstream writes "month,fifty"), and no
+    fragment is shorter than ``min_tail_length`` units (upstream can emit "Cornered,").
+    """
     if isinstance(max_length, bool) or not isinstance(max_length, int) or max_length < 1:
         raise ValueError("max_length must be a positive integer")
     if not _has_valid_content(text):
@@ -1016,7 +1058,7 @@ def split_text(text: str, max_length: int = 24, *, min_tail_length: int = 5) -> 
             clause = clauses[idx]
             c_len = get_semantic_length(clause)
             if c_len < min_tail_length and idx + 1 < len(clauses):
-                combined = clause + clauses[idx + 1]
+                combined = _join(clause, clauses[idx + 1])
                 if get_semantic_length(combined) <= max_length:
                     result = _append_fragment(result, combined, max_length, min_tail_length)
                     idx += 2
@@ -1029,6 +1071,7 @@ def split_text(text: str, max_length: int = 24, *, min_tail_length: int = 5) -> 
             idx += 1
 
     fragments = [frag.translate(restore_table) for frag in result if frag.strip()]
+    fragments = _absorb_short_fragments(fragments, min(min_tail_length, max_length))
     if not fragments or not any(ch.isalnum() for part in fragments for ch in part):
         raise ValueError(f"text produced no synthesizable fragments: {text!r}")
     return fragments
