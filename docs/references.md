@@ -79,6 +79,17 @@ See `.references/README.md` before updating a checkout.
   `ops/selective_scan_interface.py` (`selective_scan_ref`, `mamba_inner_ref`)
   and `modules/mamba_simple.py` (`class Mamba`). The exact reference math the
   MLX selective-scan port mirrors, since `mamba_ssm` has no macOS wheels.
+- `.references/Ming-3.0-tts`: Official `inclusionAI/Ming-3.0-tts` repository,
+  pinned at `c88c023ea6ccc08fd1e7a1d289cb6246c21deff1`. Read-only source-truth
+  for the pure-MLX Ming-3.0-tts-tiny port (`ming_tiny/` and `frontend/`). Never
+  imported or executed by the MLX runtime.
+- `.references/fla-core-0.4.2` (sdist SHA-256
+  `e9fef6fcdf122029f9feb7dccfeb85eb9650e6aabc72d2a65b36558e9c590edd`) and
+  `.references/x-transformers-2.7.4` (sdist SHA-256
+  `4e5fae772f2b51cd7a02fd9a1634b39b597f74d7398389a7e4e6357158eb5175`): Unpacked
+  read-only PyPI source distributions supplying the exact KDA gate/recurrence,
+  `FusedRMSNormGated`, and `RotaryEmbedding` math referenced by Ming-3.0-tts-tiny.
+  Source inspection only; not installed.
 
 ## Staged Weights and Assets
 
@@ -99,3 +110,8 @@ Not in `.references/`, but referenced alongside them (all gitignored):
   weights and FP32 audio tokenizer stay unchanged. The converted runtime
   package is the gitignored sibling `mlx-bf16/`.
 - `models/reuse/original/`: RE-USE / SEMamba weights (NSCLv1, non-commercial).
+- `models/inclusionai/ming_3_0_tts_tiny/original/`: Official
+  `inclusionAI/Ming-3.0-tts-tiny` snapshot at revision
+  `4eda056fd56d6e368514b6f0aac6271f6e486f6c` (30 BF16 safetensors shards + 59
+  FP32 state tensors + `campplus.onnx`). Loaded directly in RAM with no
+  converted files written to disk.
