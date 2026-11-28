@@ -44,7 +44,9 @@ from ..models.ming_tts.prompt import (
 AudioInput = str | Path | np.ndarray | mx.array
 ReferenceInput = AudioInput | MingReference | Sequence[AudioInput]
 DEFAULT_BATCH_SIZE = 32
-_ANCHORABLE_TASKS = frozenset({"voice_design", "freeform", "ip"})
+# Upstream ``reference_first``: a text in these tasks that splits into several
+# fragments uses its own first fragment as the reference for the rest.
+_REFERENCE_FIRST_TASKS = frozenset({"voice_design", "freeform"})
 
 
 @dataclass
@@ -698,6 +700,193 @@ class MingTTSRuntime:
             )
         return alignment
 
+    def _trim_result(self, result: MingGenerationResult, trim_silence: bool) -> MingGenerationResult:
+        if trim_silence:
+            wav = np.asarray(result.waveform, dtype=np.float32).reshape(-1)
+            wav = trim_trailing_silence(wav, self.sample_rate)
+            result.waveform = mx.array(wav[None, :], dtype=mx.float32)
+        return result
+
+    def _join_segments(
+        self, segments: Sequence[MingGenerationResult], *, task: str
+    ) -> MingTTSOutput:
+        waves = [np.asarray(seg.waveform, dtype=np.float32).reshape(-1) for seg in segments]
+        return MingTTSOutput(
+            waveform=mx.array(
+                waves[0] if len(waves) == 1 else np.concatenate(waves), dtype=mx.float32
+            ),
+            sample_rate=self.sample_rate,
+            latents=(
+                segments[0].latents
+                if len(segments) == 1
+                else mx.concatenate([seg.latents for seg in segments], axis=1)
+            ),
+            stop_probabilities=[p for seg in segments for p in seg.stop_probabilities],
+            stopped=all(seg.stopped for seg in segments),
+            task=task,
+            prompt_token_count=sum(seg.prompt_token_count for seg in segments),
+            prompt_latent_steps=sum(seg.prompt_latent_steps for seg in segments),
+            segments=list(segments),
+        )
+
+    def _decode_fragments(
+        self,
+        request: ResolvedTaskRequest,
+        jobs: Sequence[tuple[str, int]],
+        *,
+        prepared_reference: MingReference | None,
+        reference_sample_rate: int | None,
+        decode_alignment_override: str | None,
+        item_seeds: Sequence[int],
+        item_min_steps: Sequence[int | None],
+        item_max_steps: Sequence[int | None],
+        cfg_scale: float,
+        flow_steps: int,
+        sigma: float,
+        temperature: float,
+        stop_threshold: float | None,
+        trim_silence: bool,
+        batch_size: int,
+    ) -> list[MingGenerationResult]:
+        """Decode ``(fragment text, owning item)`` jobs that share one request and voice."""
+        if len(jobs) == 1:
+            text, item = jobs[0]
+            result = self._run_fragment(
+                replace(request, text=text),
+                prepared_reference=prepared_reference,
+                reference_sample_rate=reference_sample_rate,
+                decode_alignment_override=decode_alignment_override,
+                seed=item_seeds[item],
+                cfg_scale=cfg_scale,
+                flow_steps=flow_steps,
+                sigma=sigma,
+                temperature=temperature,
+                min_decode_steps=item_min_steps[item],
+                max_decode_steps=item_max_steps[item],
+                stop_threshold=stop_threshold,
+            )
+            return [self._trim_result(result, trim_silence)]
+
+        reference = self._materialize_reference(
+            request,
+            prepared_reference=prepared_reference,
+            reference_sample_rate=reference_sample_rate,
+            seed=item_seeds[jobs[0][1]],
+        )
+        # One decode loop needs one minimum length; only Podcast texts differ here.
+        groups: dict[int | None, list[int]] = {}
+        for index, (_, item) in enumerate(jobs):
+            groups.setdefault(item_min_steps[item], []).append(index)
+        out: list[MingGenerationResult | None] = [None] * len(jobs)
+        for min_steps, indices in groups.items():
+            decoded = self._run_fragment_batch(
+                request,
+                [jobs[i][0] for i in indices],
+                prepared_reference=reference,
+                decode_alignment_override=decode_alignment_override,
+                seeds=[item_seeds[jobs[i][1]] for i in indices],
+                cfg_scale=cfg_scale,
+                flow_steps=flow_steps,
+                sigma=sigma,
+                temperature=temperature,
+                min_decode_steps=min_steps,
+                max_decode_steps=[item_max_steps[jobs[i][1]] for i in indices],
+                stop_threshold=stop_threshold,
+                batch_size=batch_size,
+            )
+            for index, result in zip(indices, decoded, strict=True):
+                out[index] = self._trim_result(result, trim_silence)
+        return [result for result in out if result is not None]
+
+    def _synthesize_items(
+        self,
+        template: ResolvedTaskRequest,
+        item_texts: Sequence[str],
+        *,
+        split: bool,
+        max_length: int,
+        prepared_reference: MingReference | None,
+        reference_sample_rate: int | None,
+        decode_alignment_override: str | None,
+        item_seeds: Sequence[int],
+        item_min_steps: Sequence[int | None],
+        item_max_steps: Sequence[int | None],
+        cfg_scale: float,
+        flow_steps: int,
+        sigma: float,
+        temperature: float,
+        stop_threshold: float | None,
+        trim_silence: bool,
+        batch_size: int,
+    ) -> list[MingTTSOutput]:
+        """Run upstream ``MingTinyTTS.generate`` on every text, batching across fragments.
+
+        Upstream splits a text into fragments that share its request and seed
+        and never read one another, so the fragments of every text decode
+        together. For ``voice_design`` and ``freeform``, a text with several
+        fragments references its own first fragment, trimmed, for the rest
+        (upstream ``reference_first``); those fragments decode in a second round.
+        """
+        fragments = [split_text(text, max_length) if split else [text] for text in item_texts]
+        reference_first = template.task in _REFERENCE_FIRST_TASKS
+        results: list[list[MingGenerationResult]] = [[] for _ in fragments]
+        decode_options = dict(
+            decode_alignment_override=decode_alignment_override,
+            item_seeds=item_seeds,
+            item_min_steps=item_min_steps,
+            item_max_steps=item_max_steps,
+            cfg_scale=cfg_scale,
+            flow_steps=flow_steps,
+            sigma=sigma,
+            temperature=temperature,
+            stop_threshold=stop_threshold,
+            trim_silence=trim_silence,
+            batch_size=batch_size,
+        )
+
+        first_round = [
+            (text, item)
+            for item, texts in enumerate(fragments)
+            for text in (texts[:1] if reference_first else texts)
+        ]
+        decoded = self._decode_fragments(
+            template,
+            first_round,
+            prepared_reference=prepared_reference,
+            reference_sample_rate=reference_sample_rate,
+            **decode_options,
+        )
+        for (_, item), result in zip(first_round, decoded, strict=True):
+            results[item].append(result)
+
+        if reference_first:
+            for item, texts in enumerate(fragments):
+                if len(texts) < 2:
+                    continue
+                first = np.asarray(results[item][0].waveform, dtype=np.float32).reshape(-1)
+                reference = self.prepare_reference(
+                    first,
+                    reference_text=texts[0],
+                    reference_sample_rate=self.sample_rate,
+                    seed=item_seeds[item],
+                )
+                results[item].extend(
+                    self._decode_fragments(
+                        replace(
+                            template,
+                            prompt_audio=None,
+                            prompt_text=texts[0],
+                            conditioning="prompt_latent",
+                        ),
+                        [(text, item) for text in texts[1:]],
+                        prepared_reference=reference,
+                        reference_sample_rate=None,
+                        **decode_options,
+                    )
+                )
+
+        return [self._join_segments(segments, task=template.task) for segments in results]
+
     def synthesize(
         self,
         text: str,
@@ -732,10 +921,11 @@ class MingTTSRuntime:
     ) -> MingTTSOutput:
         """Synthesize speech for any of the 10 Ming-3.0-tts-tiny tasks.
 
-        When long text splits into multiple semantic fragments, fragments decode
-        in parallel batches (for ``voice_design`` / ``freeform``, fragment 0
-        establishes the voice anchor first and remaining fragments batch-decode
-        against that anchor).
+        Follows upstream ``MingTinyTTS.generate``: the text is prepared, split
+        at punctuation into fragments of about ``max_length`` semantic units,
+        each fragment decodes with the same request and seed, and the trimmed
+        fragments are joined. Fragments decode together, ``batch_size`` at a
+        time. ``max_decode_steps`` caps each fragment, not the whole text.
         """
         if not isinstance(batch_size, Integral) or isinstance(batch_size, bool) or batch_size < 1:
             raise ValueError(f"batch_size must be a positive integer, got {batch_size!r}")
@@ -759,11 +949,6 @@ class MingTTSRuntime:
         if not raw_text:
             request = self._prepare_request_text(request)
 
-        fragments = (
-            [request.text]
-            if raw_text or request.task == "podcast"
-            else split_text(request.text, max_length)
-        )
 
         decode_alignment_override: str | None = None
         if request.task == "podcast":
@@ -790,141 +975,27 @@ class MingTTSRuntime:
         elif min_generation_frames is not None or max_generation_frames is not None:
             raise ValueError("generation-frame bounds are only valid for Podcast")
 
-        frag_sr: int | None = (
-            None if reference_sample_rate is None else int(reference_sample_rate)
-        )
-        segments: list[MingGenerationResult] = []
-        waveforms_np: list[np.ndarray] = []
-
-        if len(fragments) == 1:
-            result = self._run_fragment(
-                replace(request, text=fragments[0]),
-                prepared_reference=prepared_ref,
-                reference_sample_rate=frag_sr,
-                decode_alignment_override=decode_alignment_override,
-                seed=resolved_seed,
-                cfg_scale=cfg_scale,
-                flow_steps=flow_steps,
-                sigma=sigma,
-                temperature=temperature,
-                min_decode_steps=min_decode_steps,
-                max_decode_steps=max_decode_steps,
-                stop_threshold=stop_threshold,
-            )
-            wav_np = np.asarray(result.waveform, dtype=np.float32).reshape(-1)
-            if trim_silence:
-                wav_np = trim_trailing_silence(wav_np, self.sample_rate)
-                result.waveform = mx.array(wav_np[None, :], dtype=mx.float32)
-            segments.append(result)
-            waveforms_np.append(wav_np)
-        elif request.task in {"voice_design", "freeform"} and request.conditioning == "masked_speaker":
-            # Generate fragment 0 first to lock speaker & room tone, then batch fragments 1..N.
-            first_result = self._run_fragment(
-                replace(request, text=fragments[0]),
-                prepared_reference=None,
-                reference_sample_rate=frag_sr,
-                decode_alignment_override=decode_alignment_override,
-                seed=resolved_seed,
-                cfg_scale=cfg_scale,
-                flow_steps=flow_steps,
-                sigma=sigma,
-                temperature=temperature,
-                min_decode_steps=min_decode_steps,
-                max_decode_steps=max_decode_steps,
-                stop_threshold=stop_threshold,
-            )
-            first_wav = np.asarray(first_result.waveform, dtype=np.float32).reshape(-1)
-            if trim_silence:
-                first_wav = trim_trailing_silence(first_wav, self.sample_rate)
-                first_result.waveform = mx.array(first_wav[None, :], dtype=mx.float32)
-            segments.append(first_result)
-            waveforms_np.append(first_wav)
-
-            anchor_ref = self.prepare_reference(
-                first_wav,
-                reference_text=fragments[0],
-                reference_sample_rate=self.sample_rate,
-                seed=resolved_seed,
-            )
-            rest_template = replace(
-                request,
-                prompt_audio=None,
-                prompt_text=fragments[0],
-                conditioning="prompt_latent",
-            )
-            rest_results = self._run_fragment_batch(
-                rest_template,
-                fragments[1:],
-                prepared_reference=anchor_ref,
-                decode_alignment_override=decode_alignment_override,
-                seeds=[resolved_seed] * (len(fragments) - 1),
-                cfg_scale=cfg_scale,
-                flow_steps=flow_steps,
-                sigma=sigma,
-                temperature=temperature,
-                min_decode_steps=min_decode_steps,
-                max_decode_steps=[max_decode_steps] * (len(fragments) - 1),
-                stop_threshold=stop_threshold,
-                batch_size=int(batch_size),
-            )
-            for res in rest_results:
-                wav_np = np.asarray(res.waveform, dtype=np.float32).reshape(-1)
-                if trim_silence:
-                    wav_np = trim_trailing_silence(wav_np, self.sample_rate)
-                    res.waveform = mx.array(wav_np[None, :], dtype=mx.float32)
-                segments.append(res)
-                waveforms_np.append(wav_np)
-        else:
-            baked_ref = self._materialize_reference(
-                request,
-                prepared_reference=prepared_ref,
-                reference_sample_rate=frag_sr,
-                seed=resolved_seed,
-            )
-            batch_results = self._run_fragment_batch(
-                request,
-                fragments,
-                prepared_reference=baked_ref,
-                decode_alignment_override=decode_alignment_override,
-                seeds=[resolved_seed] * len(fragments),
-                cfg_scale=cfg_scale,
-                flow_steps=flow_steps,
-                sigma=sigma,
-                temperature=temperature,
-                min_decode_steps=min_decode_steps,
-                max_decode_steps=[max_decode_steps] * len(fragments),
-                stop_threshold=stop_threshold,
-                batch_size=int(batch_size),
-            )
-            for res in batch_results:
-                wav_np = np.asarray(res.waveform, dtype=np.float32).reshape(-1)
-                if trim_silence:
-                    wav_np = trim_trailing_silence(wav_np, self.sample_rate)
-                    res.waveform = mx.array(wav_np[None, :], dtype=mx.float32)
-                segments.append(res)
-                waveforms_np.append(wav_np)
-
-        joined_np = (
-            waveforms_np[0] if len(waveforms_np) == 1 else np.concatenate(waveforms_np, axis=0)
-        )
-        joined_latents = (
-            segments[0].latents
-            if len(segments) == 1
-            else mx.concatenate([seg.latents for seg in segments], axis=1)
-        )
-        all_stops = [p for seg in segments for p in seg.stop_probabilities]
-        stopped_all = all(seg.stopped for seg in segments)
-        return MingTTSOutput(
-            waveform=mx.array(joined_np, dtype=mx.float32),
-            sample_rate=self.sample_rate,
-            latents=joined_latents,
-            stop_probabilities=all_stops,
-            stopped=stopped_all,
-            task=request.task,
-            prompt_token_count=sum(seg.prompt_token_count for seg in segments),
-            prompt_latent_steps=sum(seg.prompt_latent_steps for seg in segments),
-            segments=segments,
-        )
+        return self._synthesize_items(
+            request,
+            [request.text],
+            split=not raw_text and request.task != "podcast",
+            max_length=max_length,
+            prepared_reference=prepared_ref,
+            reference_sample_rate=(
+                None if reference_sample_rate is None else int(reference_sample_rate)
+            ),
+            decode_alignment_override=decode_alignment_override,
+            item_seeds=[resolved_seed],
+            item_min_steps=[min_decode_steps],
+            item_max_steps=[max_decode_steps],
+            cfg_scale=cfg_scale,
+            flow_steps=flow_steps,
+            sigma=sigma,
+            temperature=temperature,
+            stop_threshold=stop_threshold,
+            trim_silence=trim_silence,
+            batch_size=int(batch_size),
+        )[0]
 
     def synthesize_batch(
         self,
@@ -950,24 +1021,24 @@ class MingTTSRuntime:
         sigma: float = FORMAL_SIGMA,
         temperature: float = FORMAL_TEMPERATURE,
         min_decode_steps: int | None = None,
-        max_decode_steps: int | Sequence[int | None] | None = None,
+        max_decode_steps: int | None = None,
         stop_threshold: float | None = None,
         min_generation_frames: int | Sequence[int | None] | None = None,
         max_generation_frames: int | Sequence[int | None] | None = None,
+        max_length: int = 24,
         raw_text: bool = False,
         trim_silence: bool = True,
         batch_size: int = DEFAULT_BATCH_SIZE,
-        anchor_first: bool | None = None,
     ) -> list[MingTTSOutput]:
-        """Synthesize a batch of independent utterances in input order.
+        """Synthesize several texts with one task and voice, returning one clip per text.
 
-        Each input string produces exactly one output clip (no implicit
-        re-splitting). When ``seeds`` is omitted, every item draws from its own
-        independent RNG initialized with the same ``seed`` so re-generating any
-        single utterance alone matches its batched output. For reference-free
-        ``voice_design`` / ``freeform``, ``anchor_first`` defaults to ``True``:
-        item 0 generates first, locks into an in-RAM :class:`MingReference`, and
-        items ``1..N-1`` decode in parallel batches against that anchor.
+        Every text goes through exactly what :meth:`synthesize` does to it:
+        preparation, ``split_text(max_length)``, per-fragment decoding with the
+        text's seed, trimming, and joining. Batching only decodes the fragments
+        of all texts together, ``batch_size`` at a time, so with a shared seed
+        ``synthesize_batch(texts)[i]`` matches ``synthesize(texts[i])``.
+        ``seeds`` gives each text its own seed; by default every text uses
+        ``seed``. ``max_decode_steps`` caps each fragment, as upstream does.
         """
         if isinstance(texts, (str, bytes)):
             raise TypeError("texts must be a sequence of strings, not a single string")
@@ -976,6 +1047,12 @@ class MingTTSRuntime:
             return []
         if not isinstance(batch_size, Integral) or isinstance(batch_size, bool) or batch_size < 1:
             raise ValueError(f"batch_size must be a positive integer, got {batch_size!r}")
+        if max_decode_steps is not None and (
+            not isinstance(max_decode_steps, Integral) or isinstance(max_decode_steps, bool)
+        ):
+            raise TypeError(
+                "max_decode_steps caps every fragment of every text; pass one int or None"
+            )
 
         count = len(text_list)
         canonical_task = normalize_task(task)
@@ -987,7 +1064,6 @@ class MingTTSRuntime:
         else:
             item_seeds = [resolved_seed] * count
 
-        # Resolve per-item task requests and prepare text without re-splitting.
         resolved_requests: list[ResolvedTaskRequest] = []
         prepared_ref: MingReference | None = None
         for idx, item_text in enumerate(text_list):
@@ -1014,35 +1090,11 @@ class MingTTSRuntime:
             resolved_requests.append(req)
             if idx == 0:
                 prepared_ref = ref_i
-
-        template = resolved_requests[0]
         prepared_texts = [req.text for req in resolved_requests]
 
-        # Validate anchor_first semantics.
-        if anchor_first is None:
-            use_anchor = (
-                canonical_task in {"voice_design", "freeform"}
-                and template.conditioning == "masked_speaker"
-                and count > 1
-            )
-        else:
-            use_anchor = bool(anchor_first)
-            if use_anchor:
-                if reference_audio is not None:
-                    raise ValueError(
-                        "anchor_first cannot be combined with reference_audio; "
-                        "the reference already anchors the batch"
-                    )
-                if canonical_task not in _ANCHORABLE_TASKS:
-                    raise ValueError(
-                        "anchor_first is only supported for reference-free tasks "
-                        f"({sorted(_ANCHORABLE_TASKS)}), got {canonical_task!r}"
-                    )
-
         decode_alignment_override: str | None = None
-        per_item_max_steps: list[int | None]
-        per_item_min_steps: int | None = min_decode_steps
-
+        item_min_steps: list[int | None]
+        item_max_steps: list[int | None]
         if canonical_task == "podcast":
             if min_decode_steps is not None or max_decode_steps is not None:
                 raise ValueError(
@@ -1051,8 +1103,7 @@ class MingTTSRuntime:
                 )
             mins = _expand_per_item(min_generation_frames, count, "min_generation_frames")
             maxs = _expand_per_item(max_generation_frames, count, "max_generation_frames")
-            per_item_max_steps = []
-            resolved_mins: list[int] = []
+            item_min_steps, item_max_steps = [], []
             for idx, (min_f, max_f) in enumerate(zip(mins, maxs, strict=True)):
                 if (min_f is None) != (max_f is None):
                     raise ValueError(
@@ -1064,134 +1115,36 @@ class MingTTSRuntime:
                 min_s, max_s = podcast_frame_bounds_to_decode_steps(
                     min_f, max_f, self.model.config.tts.patch_size
                 )
-                resolved_mins.append(min_s)
-                per_item_max_steps.append(max_s)
-            if len(set(resolved_mins)) > 1:
-                # Podcast scripts with different turn counts have different min_decode_steps;
-                # run each distinct min_steps group in its own sub-batch cleanly.
-                per_item_min_steps = None
-            else:
-                per_item_min_steps = resolved_mins[0]
+                item_min_steps.append(min_s)
+                item_max_steps.append(max_s)
             decode_alignment_override = self._podcast_decode_alignment()
         else:
             if min_generation_frames is not None or max_generation_frames is not None:
                 raise ValueError("generation-frame bounds are only valid for Podcast")
-            per_item_max_steps = _expand_per_item(max_decode_steps, count, "max_decode_steps")
-            resolved_mins = []
+            item_min_steps = [min_decode_steps] * count
+            item_max_steps = [None if max_decode_steps is None else int(max_decode_steps)] * count
 
-        def _wrap(res: MingGenerationResult) -> MingTTSOutput:
-            wav_np = np.asarray(res.waveform, dtype=np.float32).reshape(-1)
-            if trim_silence:
-                wav_np = trim_trailing_silence(wav_np, self.sample_rate)
-                res.waveform = mx.array(wav_np[None, :], dtype=mx.float32)
-            return MingTTSOutput(
-                waveform=mx.array(wav_np, dtype=mx.float32),
-                sample_rate=self.sample_rate,
-                latents=res.latents,
-                stop_probabilities=list(res.stop_probabilities),
-                stopped=res.stopped,
-                task=canonical_task,
-                prompt_token_count=res.prompt_token_count,
-                prompt_latent_steps=res.prompt_latent_steps,
-                segments=[res],
-            )
-
-        if use_anchor and count > 1:
-            first_res = self._run_fragment(
-                resolved_requests[0],
-                prepared_reference=None,
-                reference_sample_rate=None,
-                decode_alignment_override=decode_alignment_override,
-                seed=item_seeds[0],
-                cfg_scale=cfg_scale,
-                flow_steps=flow_steps,
-                sigma=sigma,
-                temperature=temperature,
-                min_decode_steps=per_item_min_steps,
-                max_decode_steps=per_item_max_steps[0],
-                stop_threshold=stop_threshold,
-            )
-            first_out = _wrap(first_res)
-            anchor_wav = np.asarray(first_out.waveform, dtype=np.float32).reshape(-1)
-            anchor_ref = self.prepare_reference(
-                anchor_wav,
-                reference_text=prepared_texts[0],
-                reference_sample_rate=self.sample_rate,
-                seed=item_seeds[0],
-            )
-            rest_template = replace(
-                template,
-                prompt_audio=None,
-                prompt_text=prepared_texts[0],
-                conditioning="prompt_latent",
-            )
-            rest_res = self._run_fragment_batch(
-                rest_template,
-                prepared_texts[1:],
-                prepared_reference=anchor_ref,
-                decode_alignment_override=decode_alignment_override,
-                seeds=item_seeds[1:],
-                cfg_scale=cfg_scale,
-                flow_steps=flow_steps,
-                sigma=sigma,
-                temperature=temperature,
-                min_decode_steps=per_item_min_steps,
-                max_decode_steps=per_item_max_steps[1:],
-                stop_threshold=stop_threshold,
-                batch_size=int(batch_size),
-            )
-            return [first_out, *(_wrap(res) for res in rest_res)]
-
-        baked_ref = self._materialize_reference(
-            template,
-            prepared_reference=prepared_ref,
-            reference_sample_rate=reference_sample_rate,
-            seed=item_seeds[0],
-        )
-
-        # Podcast scripts with varying min_decode_steps partition by min_steps cleanly.
-        if canonical_task == "podcast" and per_item_min_steps is None:
-            outputs: list[MingTTSOutput | None] = [None] * count
-            groups: dict[int, list[int]] = {}
-            for idx, min_s in enumerate(resolved_mins):
-                groups.setdefault(min_s, []).append(idx)
-            for min_s, indices in groups.items():
-                group_res = self._run_fragment_batch(
-                    template,
-                    [prepared_texts[i] for i in indices],
-                    prepared_reference=baked_ref,
-                    decode_alignment_override=decode_alignment_override,
-                    seeds=[item_seeds[i] for i in indices],
-                    cfg_scale=cfg_scale,
-                    flow_steps=flow_steps,
-                    sigma=sigma,
-                    temperature=temperature,
-                    min_decode_steps=min_s,
-                    max_decode_steps=[per_item_max_steps[i] for i in indices],
-                    stop_threshold=stop_threshold,
-                    batch_size=int(batch_size),
-                )
-                for idx, res in zip(indices, group_res, strict=True):
-                    outputs[idx] = _wrap(res)
-            return [item for item in outputs if item is not None]
-
-        batch_res = self._run_fragment_batch(
-            template,
+        return self._synthesize_items(
+            resolved_requests[0],
             prepared_texts,
-            prepared_reference=baked_ref,
+            split=not raw_text and canonical_task != "podcast",
+            max_length=max_length,
+            prepared_reference=prepared_ref,
+            reference_sample_rate=(
+                None if reference_sample_rate is None else int(reference_sample_rate)
+            ),
             decode_alignment_override=decode_alignment_override,
-            seeds=item_seeds,
+            item_seeds=item_seeds,
+            item_min_steps=item_min_steps,
+            item_max_steps=item_max_steps,
             cfg_scale=cfg_scale,
             flow_steps=flow_steps,
             sigma=sigma,
             temperature=temperature,
-            min_decode_steps=per_item_min_steps,
-            max_decode_steps=per_item_max_steps,
             stop_threshold=stop_threshold,
+            trim_silence=trim_silence,
             batch_size=int(batch_size),
         )
-        return [_wrap(res) for res in batch_res]
-
 
 __all__ = [
     "AudioInput",

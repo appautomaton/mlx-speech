@@ -41,7 +41,7 @@ _VAE_EVAL_GROUP = 8
 
 @dataclass(frozen=True)
 class MingReference:
-    """Pre-encoded voice anchor reused across Ming-3.0-tts-tiny generations.
+    """Pre-encoded voice reference reused across Ming-3.0-tts-tiny generations.
 
     Holds the CAM++ speaker embedding (``[S, 192]``) and, when a transcript is
     supplied, the deterministic AudioVAE prompt latents, 8-layer Aggregator

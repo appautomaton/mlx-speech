@@ -75,40 +75,49 @@ result = model.generate(
     reference_text=["Speaker 1 transcript.", "Speaker 2 transcript."],
 )
 
-# Batched voiceover with a baked reference anchor (consistent across every line)
+# Several texts in one voice: each is split and trimmed as generate() does it,
+# and the fragments of all texts decode together
 ref = model.prepare_reference("voice.wav", reference_text="参考音频对应的文本。")
 results = model.generate_batch(
     [
         "第一句旁白，保持相同的声线与录音空间感。",
-        "第二句旁白，整批在 GPU 上并行解码。",
+        "第二句旁白，和第一句共用同一份参考音频。",
     ],
     reference_audio=ref,
     language="Chinese",
-    raw_text=True,
-    trim_silence=False,
 )
 ```
 
-## Batch Processing & Cross-Sentence Consistency
+## Long Text and Batching
 
-- **`prepare_reference(audio, reference_text=...) -> MingReference`** computes the
-  CAM++ speaker embedding, AudioVAE prompt latents, and 8-layer Aggregator hidden
-  states once. Passing the returned `MingReference` back as `reference_audio=`
-  skips all reference re-encoding and removes per-seed VAE posterior jitter across
-  sentences and re-rolls.
-- **`generate_batch(texts, ...)`** (and `MingTTSRuntime.synthesize_batch` for
-  per-item `finish_reason` metadata) synthesizes one independent utterance per
-  input string with length-bucketed left-padded KDA+MLA prefill, batched MoE +
-  DiT decode, and active-row compaction as shorter lines finish.
-- **Standalone/batch seed invariance**: when `seeds` is omitted, every utterance
-  draws from its own RNG initialized with the same `seed`, so re-rolling one line
-  with `generate()` matches its batched take.
-- **Automatic voice anchoring (`anchor_first`)**: for reference-free `voice_design`
-  and `freeform`, `anchor_first` defaults to `True`—utterance 0 locks an in-RAM
-  `MingReference` anchor and utterances `1..N-1` batch-decode against it. Pass
-  `anchor_first=False` to audition independent candidate voices in parallel.
-- **Automatic multi-fragment batching**: long texts split by `generate()` also
-  batch-decode their clauses automatically.
+This follows upstream `MingTinyTTS.generate` (`ming_tiny/api.py`).
+
+- **Splitting.** `generate()` cleans the text and closes its punctuation, then
+  splits it at punctuation into fragments of about `max_length=24` semantic
+  units: one per CJK character or Latin word. A clause without punctuation is
+  never cut. Each fragment decodes with the same request and seed, loses its
+  trailing silence (0.3 s is kept), and the fragments are joined in order.
+  Upstream uses only `max_length=24`; keep it. `raw_text=True` skips both
+  preparation and splitting.
+- **Budget.** `max_new_tokens` caps each fragment, not the whole text. The
+  default is the checkpoint's 250 frames (20 s at 12.5 Hz); the stop head
+  normally ends a fragment well before that.
+- **Batching.** Fragments never read one another, so they decode together,
+  `batch_size` (default 32) at a time, with left-padded prefill and finished
+  rows dropped from the batch. `generate_batch(texts)` returns one clip per
+  text and handles each text exactly as `generate()` would; with a shared
+  `seed`, `generate_batch(texts)[i]` matches `generate(texts[i])`. `seeds`
+  gives each text its own seed.
+- **Voice design and freeform.** As upstream (`reference_first`), a text in
+  these tasks that splits into several fragments uses its own first fragment,
+  trimmed, as the voice reference for the rest. Each text therefore gets its
+  own voice. To keep one designed voice across many texts, generate one
+  sample, then clone it with `prepare_reference` and the `seed` task.
+- **Prepared references.** `prepare_reference(audio, reference_text=...)`
+  computes the CAM++ speaker embedding, AudioVAE prompt latents, and 8-layer
+  Aggregator hidden states once. Passing the returned `MingReference` as
+  `reference_audio=` skips re-encoding and removes VAE posterior jitter across
+  texts and re-rolls.
 
 ## Supported Tasks
 
@@ -138,7 +147,7 @@ controls:
 | `temperature` | `0.0` | Official Ming-3.0-tts-tiny release default |
 | `seed` | `1234` (`1235` for `podcast`) | Deterministic per-fragment key stream |
 | `stop_threshold` | `0.5` | Checked with `old_shift` alignment after `min_decode_steps=13` (up to `250`) |
-| `max_length` | `24` | Punctuation-aligned clause chunking target; multi-fragment `voice_design`/`freeform` chains fragment 1 as reference |
+| `max_length` | `24` | Semantic-length target for splitting at punctuation; a split `voice_design`/`freeform` text references its first fragment |
 | `trim_silence` | `True` | Trims trailing silence while keeping a 0.3 s tail |
 
 ## Validation and Performance
@@ -157,7 +166,6 @@ controls:
     `B=4` RTF `0.135` (7.4× RT, 18.4 GB), `B=8` RTF `0.087` (11.5× RT, 19.1 GB),
     `B=16` RTF `0.063` (15.8× RT, 20.2 GB), `B=32` (default) RTF `0.043` (23.5× RT, 21.6 GB),
     `B=64` RTF `0.033` (30.4× RT, 25.2 GB).
-  - Anchored `voice_design` batch (`anchor_first=True`): cross-sentence CAM++ cosine similarity `0.83–0.86`.
   - Built-in English (`ip="UK_George"`): RTF ~0.44, 0% WER under `qwen3-asr-1.7b`.
   - Voice design and 2-speaker `podcast`: exact transcripts under `qwen3-asr-1.7b`.
 
@@ -166,5 +174,5 @@ controls:
 - FST text normalization (`pynini`/`inflect`, enabled by default in upstream
   `TalkerTN`) is intentionally omitted to keep the runtime pure Python/MLX.
   Digits, dates, currency, units, and `%` reach the model raw; pre-normalize
-  numbers/units before calling `generate()`, or pass `raw_text=True`.
+  numbers and units before calling `generate()`.
 - Streaming waveform emission is not yet wired; calls return the full utterance.

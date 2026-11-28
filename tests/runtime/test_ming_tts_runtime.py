@@ -169,7 +169,7 @@ def test_real_podcast_multispeaker(ming_model: MingTTSAdapter, local_asr) -> Non
 
 
 @pytest.mark.runtime
-def test_real_batch_parity_and_anchor_coherence(ming_model: MingTTSAdapter, local_asr) -> None:
+def test_real_batch_parity_and_reference_first(ming_model: MingTTSAdapter, local_asr) -> None:
     ref_wav = PRESET_DIR / "lingguang.wav"
     if not ref_wav.is_file():
         pytest.skip(f"Missing reference preset {ref_wav}")
@@ -240,27 +240,61 @@ def test_real_batch_parity_and_anchor_coherence(ming_model: MingTTSAdapter, loca
             for kw in kws:
                 assert kw in transcript, f"expected {kw!r} in line {idx} ASR {transcript!r}"
 
-    # Verify voice_design anchor_first=True locks one consistent speaker across the batch.
-    vd_outs = ming_model.generate_batch(
-        [
-            "冰川在漫长岁月中缓缓移动。",
-            "山谷里的融水汇成了清澈的河流。",
-            "远方的雪峰在阳光下闪耀着银光。",
-        ],
+    # Upstream reference_first: a split voice_design text keeps the voice of its first fragment.
+    vd_out = ming_model._runtime.synthesize(
+        "冰川在漫长岁月中缓缓移动，山谷里的融水汇成了清澈的河流。远方的雪峰在阳光下闪耀着银光。",
+        task="voice_design",
         style="成熟沉稳的男性纪录片旁白，吐字清晰，节奏舒缓。",
         seed=1234,
-        batch_size=4,
     )
+    assert len(vd_out.segments) >= 2
+    assert vd_out.segments[0].prompt_latent_steps == 0
+    assert all(seg.prompt_latent_steps > 0 for seg in vd_out.segments[1:])
     vd_embs = [
         np.asarray(
-            spk_enc(np.asarray(o.waveform, dtype=np.float32), sample_rate=o.sample_rate),
+            spk_enc(np.asarray(seg.waveform, dtype=np.float32).reshape(-1), sample_rate=44100),
             dtype=np.float32,
         ).reshape(-1)
-        for o in vd_outs
+        for seg in vd_out.segments
     ]
-    anchor_sims = [
+    first_sims = [
         float(np.dot(vd_embs[0], emb) / (np.linalg.norm(vd_embs[0]) * np.linalg.norm(emb)))
         for emb in vd_embs[1:]
     ]
-    print(f"[voice_design-anchor-batch] anchor cosine sims: {[round(c, 3) for c in anchor_sims]}")
-    assert all(sim > 0.55 for sim in anchor_sims), f"anchored voice_design drifted: {anchor_sims}"
+    print(f"[voice_design-reference-first] cosine to first fragment: {[round(c, 3) for c in first_sims]}")
+    assert all(sim > 0.55 for sim in first_sims), f"voice_design drifted from its first fragment: {first_sims}"
+
+
+@pytest.mark.runtime
+def test_real_batch_splits_long_text_like_generate(ming_model: MingTTSAdapter, local_asr) -> None:
+    """A long cloning line in a batch splits at punctuation, every fragment stops, and none is dropped."""
+    ref_wav = PRESET_DIR / "lingguang.wav"
+    if not ref_wav.is_file():
+        pytest.skip(f"Missing reference preset {ref_wav}")
+    runtime = ming_model._runtime
+    ref = ming_model.prepare_reference(
+        ref_wav, reference_text="诶，你今天有空吗？我们能不能聊聊这件事啊？", seed=1234
+    )
+    long_line = (
+        "傍晚的风从山口吹过来，远处的云慢慢染成了金色，村子里的炊烟一缕一缕地升起，"
+        "孩子们在田埂上追逐着晚霞，直到最后一抹光消失在山后。"
+    )
+    lines = ["明天一早我们出发去海边看日出。", long_line]
+
+    single = runtime.synthesize(long_line, task="seed", reference_audio=ref, target_language="Chinese")
+    batch = runtime.synthesize_batch(lines, task="seed", reference_audio=ref, target_language="Chinese")
+
+    assert len(batch) == 2
+    assert len(batch[1].segments) == len(single.segments) >= 2
+    assert [seg.finish_reason for seg in batch[1].segments] == ["eos"] * len(batch[1].segments)
+    wav = _assert_valid_speech(batch[1].waveform, batch[1].sample_rate, min_sec=6.0)
+    print(
+        f"[seed-long-batch] fragments={len(batch[1].segments)}, dur={wav.size / 44100:.2f}s, "
+        f"single_dur={np.asarray(single.waveform).size / 44100:.2f}s"
+    )
+
+    if local_asr is not None:
+        transcript = _transcribe_44k(local_asr, wav, sample_rate=44100, language="Chinese")
+        print(f"[seed-long-batch] ASR: {transcript!r}")
+        for keyword in ("金色", "炊烟", "晚霞"):
+            assert keyword in transcript, f"expected {keyword!r} in ASR {transcript!r}"

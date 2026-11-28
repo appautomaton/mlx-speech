@@ -139,8 +139,8 @@ class MingTTSAdapter:
         Note:
             This pure-MLX runtime intentionally omits FST text normalization
             (``pynini``/``inflect``). Digits, dates, currency, units, and ``%``
-            reach the model raw; pre-normalize numbers or pass ``raw_text=True``
-            when exact spoken expansion is required.
+            reach the model raw; pre-normalize them when exact spoken expansion
+            is required.
         """
         del kwargs
         if not isinstance(text, str) or not text.strip():
@@ -206,7 +206,7 @@ class MingTTSAdapter:
         *,
         reference_audio: ReferenceInput | None = None,
         reference_text: str | Sequence[str] | None = None,
-        max_new_tokens: int | Sequence[int | None] | None = None,
+        max_new_tokens: int | None = None,
         task: str | None = None,
         language: str | None = None,
         instruction: str | None = None,
@@ -228,21 +228,20 @@ class MingTTSAdapter:
         stop_threshold: float | None = None,
         min_generation_frames: int | Sequence[int | None] | None = None,
         max_generation_frames: int | Sequence[int | None] | None = None,
+        max_length: int = 24,
         raw_text: bool = False,
         trim_silence: bool = True,
         batch_size: int | None = None,
-        anchor_first: bool | None = None,
     ) -> list[TTSOutput]:
-        """Generate a batch of independent 44.1 kHz utterances in input order.
+        """Generate 44.1 kHz speech for several texts, one clip per text, in input order.
 
-        Each text is synthesized in a single pass (no implicit splitting). A
-        shared voice reference is encoded once (or pass a pre-built
-        :class:`MingReference` from :meth:`prepare_reference`). When ``seeds``
-        is omitted, every utterance uses its own RNG initialized with the same
-        ``seed`` so any single line matches its standalone ``generate`` output.
-        For ``voice_design`` and ``freeform`` without a reference, ``anchor_first``
-        defaults to ``True`` so utterance 0 locks a consistent voice anchor for
-        the rest of the batch.
+        Each text is handled exactly as :meth:`generate` handles it, including
+        the split at punctuation into fragments of about ``max_length``
+        semantic units. The fragments of all texts decode together,
+        ``batch_size`` at a time. Every text shares the task and voice; a
+        prepared :class:`MingReference` from :meth:`prepare_reference` skips
+        re-encoding. ``seeds`` gives each text its own seed, and
+        ``max_new_tokens`` caps each fragment.
         """
         if isinstance(texts, (str, bytes)):
             raise TypeError("texts must be a sequence of strings, not one string")
@@ -294,16 +293,16 @@ class MingTTSAdapter:
             stop_threshold=stop_threshold,
             min_generation_frames=min_generation_frames,
             max_generation_frames=max_generation_frames,
+            max_length=max_length,
             raw_text=raw_text,
             trim_silence=trim_silence,
             batch_size=DEFAULT_BATCH_SIZE if batch_size is None else batch_size,
-            anchor_first=anchor_first,
         )
         capped = [idx for idx, out in enumerate(outputs) if out.finish_reason == "length"]
         if capped:
             warnings.warn(
-                f"Ming-3.0-tts-tiny batch items {capped} reached their frame budget "
-                "before stopping; their speech may be cut off.",
+                f"Ming-3.0-tts-tiny batch items {capped} have a fragment that reached "
+                "its frame budget before stopping; their speech may be cut off.",
                 RuntimeWarning,
                 stacklevel=2,
             )

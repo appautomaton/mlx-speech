@@ -695,7 +695,7 @@ def test_batched_generate_speech_parity_and_compaction(
 
 
 def test_prepare_reference_and_adapter_generate_batch(tmp_path: Path) -> None:
-    """Verify prepare_reference caching, generate_batch bucketing, warnings, and anchor_first."""
+    """Verify prepare_reference caching, generate_batch splitting and bucketing, and warnings."""
     bundle_dir = tmp_path / "ming_batch"
     _build_synthetic_sharded_bundle(bundle_dir)
 
@@ -756,7 +756,7 @@ def test_prepare_reference_and_adapter_generate_batch(tmp_path: Path) -> None:
             np.asarray(prep_single.waveform), np.asarray(raw_single.waveform), atol=1e-4, rtol=1e-4
         )
 
-        # 2. generate_batch with length bucketing (batch_size=2 over 4 texts), order preservation,
+        # 2. generate_batch with bucketing (batch_size=2 over 4 texts), order preservation,
         # RuntimeWarning on frame-budget cap, and exact match against standalone generate.
         batch_texts = [
             "hello world Please generate speech",
@@ -764,13 +764,13 @@ def test_prepare_reference_and_adapter_generate_batch(tmp_path: Path) -> None:
             "world",
             "Please generate",
         ]
-        with pytest.warns(RuntimeWarning, match="reached their frame budget"):
+        with pytest.warns(RuntimeWarning, match="frame budget"):
             batch_outs = adapter.generate_batch(
                 batch_texts,
                 reference_audio=ref,
                 language="English",
                 seed=1234,
-                max_new_tokens=[4, 3, 2, 3],
+                max_new_tokens=3,
                 stop_threshold=0.99,
                 flow_steps=4,
                 batch_size=2,
@@ -778,7 +778,7 @@ def test_prepare_reference_and_adapter_generate_batch(tmp_path: Path) -> None:
             )
         assert encode_calls["count"] == encode_after_raw
         assert len(batch_outs) == 4
-        assert [out.waveform.shape[0] for out in batch_outs] == [4 * 64, 3 * 64, 2 * 64, 3 * 64]
+        assert [out.waveform.shape[0] for out in batch_outs] == [3 * 64] * 4
         np.testing.assert_allclose(
             np.asarray(batch_outs[1].waveform), np.asarray(prep_single.waveform), atol=1e-4, rtol=1e-4
         )
@@ -807,30 +807,34 @@ def test_prepare_reference_and_adapter_generate_batch(tmp_path: Path) -> None:
                 "hello", reference_audio=ref, reference_text="hello", language="English"
             )
 
-        # 4. voice_design batch anchors item 0 by default (anchor_first=True), and supports anchor_first=False.
-        vd_anchored = runtime.synthesize_batch(
-            ["hello", "world", "hello world"],
+        # 4. voice_design follows upstream reference_first per text: a text that splits
+        # references its own first fragment; single-fragment texts stay reference-free.
+        vd_texts = ["hello", "hello world. hello world."]
+        vd_outs = runtime.synthesize_batch(
+            vd_texts,
             task="voice_design",
             style="warm calm voice",
+            max_length=2,
             max_decode_steps=2,
             flow_steps=4,
             trim_silence=False,
         )
-        assert len(vd_anchored) == 3
-        assert vd_anchored[0].prompt_latent_steps == 0
-        assert vd_anchored[1].prompt_latent_steps > 0
-        assert vd_anchored[2].prompt_latent_steps == vd_anchored[1].prompt_latent_steps
-
-        vd_unanchored = runtime.synthesize_batch(
-            ["hello", "world"],
+        assert [len(out.segments) for out in vd_outs] == [1, 2]
+        assert vd_outs[0].prompt_latent_steps == 0
+        assert vd_outs[1].segments[0].prompt_latent_steps == 0
+        assert vd_outs[1].segments[1].prompt_latent_steps > 0
+        vd_single = runtime.synthesize(
+            vd_texts[1],
             task="voice_design",
             style="warm calm voice",
+            max_length=2,
             max_decode_steps=2,
             flow_steps=4,
-            anchor_first=False,
             trim_silence=False,
         )
-        assert all(out.prompt_latent_steps == 0 for out in vd_unanchored)
+        np.testing.assert_allclose(
+            np.asarray(vd_outs[1].waveform), np.asarray(vd_single.waveform), atol=1e-4, rtol=1e-4
+        )
 
         # 5. Multi-speaker podcast prepare_reference + generate_batch.
         pod_ref = adapter.prepare_reference([ref_wav, ref_wav2], reference_text=["hello", "world"])
@@ -866,12 +870,137 @@ def test_prepare_reference_and_adapter_generate_batch(tmp_path: Path) -> None:
         with pytest.raises(TypeError, match="sequence of strings"):
             adapter.generate_batch("hello", ip="UK_George")
         assert adapter.generate_batch([], ip="UK_George") == []
-        with pytest.raises(ValueError, match="anchor_first cannot be combined"):
+        # A per-text budget has no meaning once a text splits; upstream caps each fragment.
+        with pytest.raises(TypeError, match="caps every fragment"):
             adapter.generate_batch(
                 ["hello", "world"],
                 reference_audio=ref,
                 language="English",
-                anchor_first=True,
+                max_new_tokens=[2, 3],
             )
+    finally:
+        mx.set_default_device(prev_device)
+
+
+def test_generate_batch_splits_each_text_like_generate(tmp_path: Path) -> None:
+    """A long text in a batch splits into the same fragments, and audio, as generate alone."""
+    bundle_dir = tmp_path / "ming_split"
+    _build_synthetic_sharded_bundle(bundle_dir)
+
+    prev_device = mx.default_device()
+    mx.set_default_device(mx.cpu)
+    try:
+        model = MingTTSModel.from_dir(bundle_dir, load_speaker_encoder=False)
+        model.set_dtype(mx.float32)
+        mx.eval(model.parameters())
+
+        class _ConstantSpeaker:
+            def __call__(self, audio, *, sample_rate: int) -> mx.array:
+                return mx.ones((1, 16), dtype=mx.float32) * 0.25
+
+        object.__setattr__(model, "speaker_encoder", _ConstantSpeaker())
+        runtime = MingTTSRuntime(model)
+        adapter = MingTTSAdapter(runtime)
+        ref_wav = tmp_path / "ref.wav"
+        sf.write(str(ref_wav), np.sin(np.linspace(0, 12, 4410, dtype=np.float32)) * 0.2, 44100)
+        ref = adapter.prepare_reference(ref_wav, reference_text="hello", seed=1234)
+
+        long_text = "hello world. hello world. hello world."
+        options = dict(
+            reference_audio=ref,
+            language="English",
+            max_length=2,
+            max_new_tokens=2,
+            stop_threshold=0.99,
+            flow_steps=4,
+            trim_silence=False,
+        )
+        single = runtime.synthesize(
+            long_text,
+            task="seed",
+            reference_audio=ref,
+            target_language="English",
+            max_length=2,
+            max_decode_steps=2,
+            stop_threshold=0.99,
+            flow_steps=4,
+            trim_silence=False,
+        )
+        assert len(single.segments) == 3
+
+        batch = runtime.synthesize_batch(
+            ["world", long_text],
+            task="seed",
+            reference_audio=ref,
+            target_language="English",
+            max_length=2,
+            max_decode_steps=2,
+            stop_threshold=0.99,
+            flow_steps=4,
+            trim_silence=False,
+        )
+        assert [len(out.segments) for out in batch] == [1, 3]
+        assert batch[1].num_frames == single.num_frames == 3 * 2
+        np.testing.assert_allclose(
+            np.asarray(batch[1].waveform), np.asarray(single.waveform), atol=1e-4, rtol=1e-4
+        )
+
+        with pytest.warns(RuntimeWarning, match="frame budget"):
+            adapter_out = adapter.generate_batch(["world", long_text], **options)
+        np.testing.assert_allclose(
+            np.asarray(adapter_out[1].waveform), np.asarray(single.waveform), atol=1e-4, rtol=1e-4
+        )
+
+        # raw_text bypasses splitting, as upstream does.
+        raw = runtime.synthesize_batch(
+            [long_text],
+            task="seed",
+            reference_audio=ref,
+            target_language="English",
+            max_length=2,
+            max_decode_steps=2,
+            flow_steps=4,
+            raw_text=True,
+            trim_silence=False,
+        )
+        assert len(raw[0].segments) == 1
+    finally:
+        mx.set_default_device(prev_device)
+
+
+def test_freeform_with_reference_uses_its_first_fragment_as_reference(tmp_path: Path) -> None:
+    """Upstream reference_first applies to freeform whether or not a reference is given."""
+    bundle_dir = tmp_path / "ming_freeform"
+    _build_synthetic_sharded_bundle(bundle_dir)
+
+    prev_device = mx.default_device()
+    mx.set_default_device(mx.cpu)
+    try:
+        model = MingTTSModel.from_dir(bundle_dir, load_speaker_encoder=False)
+        model.set_dtype(mx.float32)
+        mx.eval(model.parameters())
+
+        class _ConstantSpeaker:
+            def __call__(self, audio, *, sample_rate: int) -> mx.array:
+                return mx.ones((1, 16), dtype=mx.float32) * 0.25
+
+        object.__setattr__(model, "speaker_encoder", _ConstantSpeaker())
+        runtime = MingTTSRuntime(model)
+        ref_wav = tmp_path / "ref.wav"
+        sf.write(str(ref_wav), np.sin(np.linspace(0, 12, 4410, dtype=np.float32)) * 0.2, 44100)
+
+        out = runtime.synthesize(
+            "hello world. hello world.",
+            task="freeform",
+            reference_audio=ref_wav,
+            instruction="calmly",
+            max_length=2,
+            max_decode_steps=2,
+            flow_steps=4,
+            trim_silence=False,
+        )
+        assert len(out.segments) == 2
+        assert out.segments[0].prompt_latent_steps == 0
+        assert out.segments[1].prompt_latent_steps > 0
     finally:
         mx.set_default_device(prev_device)
