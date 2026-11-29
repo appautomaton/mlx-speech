@@ -9,7 +9,6 @@ events were accepted, in both a clone and a voice-design take. Warmed
 streaming does not keep up with playback. Generated audio and probes belong
 in `/tmp/breeze-tts-2-mlx/`, not in this repository.
 
-Implementation plan: [native MLX inference](../.agents/plans/breeze-tts-2-mlx.md).
 Community model, codec, conversion, and cache snippets are staged under
 `.references/{mlx-audio-breeze,mlx-breeze-tts2,BreezeTTS2_Mac_Streaming,breeze-tts-mlx}/`.
 Each includes a `SOURCE.md` and upstream license. These are reading references;

@@ -28,6 +28,7 @@ Current guides:
 - [Qwen3-ForcedAligner](./qwen3-forced-aligner.md)
 - [Fish S2 Pro](./fish-s2-pro.md)
 - [Fish Audio Drama 3](./fish-drama-3.md)
+- [Breeze TTS 2](./breeze-tts-2.md)
 - [Ming-3.0-tts-tiny](./ming-3-tts.md)
 - [dots.tts](./dots-tts.md)
 - [DramaBox](./dramabox.md)

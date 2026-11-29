@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="296" viewBox="0 0 1200 296" fill="none" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">mlx-speech — Your voice. Your Mac.</title>
+  <desc id="hero-desc">Pure-MLX speech library for Apple Silicon: 20 model families across text-to-speech, speech recognition, and forced alignment with zero PyTorch at runtime.</desc>
+  <style>
+    .display { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace; }
+  </style>
+
+  <!-- Studio panel with tactile bottom edge -->
+  <rect x="1" y="3" width="1198" height="292" rx="12" fill="#dedbd6"/>
+  <rect x="1" y="1" width="1198" height="292" rx="12" fill="#f4f3ef" stroke="#d5d1cd" stroke-width="1"/>
+
+  <!-- Left column: Brand mark + Wordmark + Eyebrow -->
+  <g transform="translate(44 38) scale(0.5625)">
+    <rect width="64" height="64" rx="14" fill="#ff8b63"/>
+    <path d="M17 27v10m10-22v34m10-28v22m10-17v12" stroke="#211b1b" stroke-width="4.2" stroke-linecap="round"/>
+  </g>
+  <text x="92" y="63" class="display" font-size="22" font-weight="700" letter-spacing="-0.6" fill="#242326">mlx-speech</text>
+  <circle cx="228" cy="56" r="2.5" fill="#b53b1c"/>
+  <text x="238" y="60" class="mono" font-size="10.5" letter-spacing="0.8" fill="#66616a">PURE MLX · APPLE SILICON</text>
+
+  <!-- Headline & concise product statement -->
+  <text x="44" y="122" class="display" font-size="42" font-weight="700" letter-spacing="-1.5" fill="#242326">Your voice. <tspan fill="#b53b1c">Your Mac.</tspan></text>
+  <text x="44" y="158" class="sans" font-size="14.5" fill="#66616a">Synthesis, voice cloning, live transcription, and forced alignment.</text>
+  <text x="44" y="180" class="sans" font-size="14.5" fill="#66616a">Twenty model families behind one Python &amp; CLI runtime. Zero PyTorch.</text>
+
+  <!-- Tactile install bar -->
+  <path d="M44 212H552M44 256H552" stroke="#d5d1cd" stroke-width="1"/>
+  <text x="44" y="239" class="mono" font-size="13" font-weight="600" fill="#b53b1c">$</text>
+  <text x="62" y="239" class="mono" font-size="13" fill="#242326">pip install mlx-speech</text>
+  <text x="552" y="238" class="mono" font-size="10.5" letter-spacing="0.4" text-anchor="end" fill="#66616a">PY 3.13+ / M1+ / MIT</text>
+
+  <!-- Right column: Ember Studio Hardware Console -->
+  <rect x="604" y="31" width="556" height="239" rx="11" fill="#b8b1ac"/>
+  <rect x="604" y="28" width="556" height="239" rx="11" fill="#dedbd6" stroke="#bdb7b2" stroke-width="1"/>
+
+  <!-- Console top bezel & machined screws -->
+  <circle cx="622" cy="44" r="4.5" stroke="#56515a" stroke-width="1"/>
+  <path d="M619.2 45.6L624.8 42.4" stroke="#56515a" stroke-width="1"/>
+  <text x="636" y="48" class="display" font-size="12.5" font-weight="700" letter-spacing="-0.3" fill="#242326">mlx / audio</text>
+  <circle cx="1040" cy="44" r="2.5" fill="#ff8b63"/>
+  <text x="1128" y="47.5" class="mono" font-size="9.5" letter-spacing="0.8" text-anchor="end" fill="#56515a">EMBER STUDIO</text>
+  <circle cx="1142" cy="44" r="4.5" stroke="#56515a" stroke-width="1"/>
+  <path d="M1139.2 45.6L1144.8 42.4" stroke="#56515a" stroke-width="1"/>
+
+  <!-- Recessed OLED display -->
+  <rect x="618" y="60" width="528" height="162" rx="6" fill="#161518" stroke="#2b272c" stroke-width="1"/>
+  <circle cx="635" cy="74" r="5" fill="#ff8b63" fill-opacity="0.18"/>
+  <circle cx="635" cy="74" r="2.5" fill="#ff8b63"/>
+  <text x="646" y="77.5" class="mono" font-size="9" letter-spacing="0.6" fill="#bdb4b2">SIGNAL / METAL GPU</text>
+  <text x="1132" y="77.5" class="mono" font-size="9" letter-spacing="0.4" text-anchor="end" fill="#bdb4b2">24–48 kHz · BF16 / INT8</text>
+
+  <!-- OLED reticle grid -->
+  <path d="M632 113H1132M632 159H1132M757 90V182M882 90V182M1007 90V182" stroke="#232026" stroke-width="1"/>
+  <path d="M632 136H1132" stroke="#2d2830" stroke-width="1"/>
+
+  <!-- Studio speech waveform: played (#ff8b63), playhead (#f5f1ee), lookahead (#c37559) -->
+  <path d="M635 135v2M641 134v4M647 130v12M653 117v38M659 106v60M665 109v54M671 120v32M677 113v46M683 111v50M689 118v36M695 129v14M701 135v2M707 123v26M713 112v48M719 119v34M725 110v52M731 114v44M737 121v30M743 128v16M749 135v2M755 135v2M761 135v2M767 134v4M773 122v28M779 108v56M785 111v50M791 120v32M797 112v48M803 109v54M809 116v40M815 104v64M821 110v52M827 113v46M833 124v24M839 135v2M845 135v2M851 125v22M857 105v62M863 99v74M869 112v48M875 134v4M881 135v2M887 116v40M893 102v68M899 97v78M905 104v64M911 107v58M917 103v66M923 114v44M929 127v18M935 119v34M941 106v60M947 110v52" stroke="#ff8b63" stroke-width="3" stroke-linecap="round"/>
+  <path d="M959 115v42M965 112v48M971 108v56M977 121v30M983 131v10M989 135v2M995 135v2M1001 135v2M1007 129v14M1013 114v44M1019 101v70M1025 98v76M1031 107v58M1037 103v66M1043 109v54M1049 116v40M1055 112v48M1061 105v62M1067 111v50M1073 119v34M1079 126v20M1085 131v10M1091 134v4M1097 135v2M1103 135v2M1109 135v2M1115 135v2M1121 135v2" stroke="#c37559" stroke-width="3" stroke-linecap="round"/>
+  <line x1="953" y1="88" x2="953" y2="184" stroke="#f5f1ee" stroke-width="1.5"/>
+  <rect x="950.5" y="86" width="5" height="4" rx="1" fill="#f5f1ee"/>
+
+  <!-- OLED bottom readout -->
+  <path d="M632 192H1132" stroke="#342e35" stroke-width="1"/>
+  <text x="632" y="209" class="mono" font-size="9.5" letter-spacing="0.5" fill="#bdb4b2"><tspan fill="#ff8b63">TTS 13</tspan> · <tspan fill="#f5f1ee">ASR 6</tspan> · ALIGN 1</text>
+  <text x="1132" y="209" class="mono" font-size="9.5" letter-spacing="0.4" text-anchor="end" fill="#bdb4b2">00:02.74 / 00:04.20</text>
+
+  <!-- Console transport & hardware module keys -->
+  <circle cx="632" cy="244" r="11" fill="#ff8b63" stroke="#b53b1c" stroke-width="1"/>
+  <path d="M629.5 239.8L636.5 244L629.5 248.2Z" fill="#211b1b"/>
+
+  <rect x="654" y="233" width="124" height="22" rx="4" fill="#f2e5de" stroke="#b53b1c" stroke-width="1"/>
+  <text x="716" y="247.5" class="mono" font-size="10" text-anchor="middle" fill="#b53b1c">mlx_speech.tts</text>
+
+  <rect x="786" y="233" width="124" height="22" rx="4" fill="#f4f3ef" stroke="#bdb7b2" stroke-width="1"/>
+  <text x="848" y="247.5" class="mono" font-size="10" text-anchor="middle" fill="#242326">mlx_speech.asr</text>
+
+  <rect x="918" y="233" width="132" height="22" rx="4" fill="#f4f3ef" stroke="#bdb7b2" stroke-width="1"/>
+  <text x="984" y="247.5" class="mono" font-size="10" text-anchor="middle" fill="#242326">mlx_speech.align</text>
+
+  <text x="1146" y="247.5" class="mono" font-size="10" letter-spacing="0.4" text-anchor="end" fill="#56515a">LOCAL / MLX</text>
+</svg>

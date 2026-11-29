@@ -15,10 +15,10 @@ groups models by variant and precision. The current Base bundle lives at
 `base/mlx-bf16/` and includes all components required for inference. Instruct
 can be added under its own directory when its MLX runtime is ready.
 
-Install the current runtime from GitHub:
+Install `mlx-speech`:
 
 ```bash
-pip install "git+https://github.com/appautomaton/mlx-speech.git"
+pip install mlx-speech
 ```
 
 Load `fireredtts3-base` or the explicit `fireredtts3-base-bf16` alias. Both
