@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="176" viewBox="0 0 1200 176" fill="none" role="img" aria-labelledby="pillars-title pillars-desc">
+  <title id="pillars-title">mlx-speech capabilities: TTS, ASR, and Forced Alignment</title>
+  <desc id="pillars-desc">Three unified modules: mlx_speech.tts (13 families for synthesis, cloning, dialogue, editing, and sound effects), mlx_speech.asr (6 families for offline and streaming transcription), and mlx_speech.align (1 family for character and word timestamps).</desc>
+  <style>
+    .display { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace; }
+  </style>
+
+  <!-- Card 1: Speech Synthesis (x=1..387) -->
+  <rect x="1" y="3" width="386" height="170" rx="10" fill="#0d0c0f"/>
+  <rect x="1" y="1" width="386" height="170" rx="10" fill="#171619" stroke="#3a343a" stroke-width="1"/>
+  <path d="M20 21v4m4-8v12m4-9v6m4-5v4" stroke="#ff8b63" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="40" y="27" class="mono" font-size="10" letter-spacing="0.7" fill="#b4aaad">01 / SYNTHESIS</text>
+  <rect x="281" y="14" width="88" height="19" rx="4" fill="#302321" stroke="#513833" stroke-width="1"/>
+  <text x="325" y="27" class="mono" font-size="9.5" font-weight="600" letter-spacing="0.4" text-anchor="middle" fill="#ff9b77">13 FAMILIES</text>
+  <path d="M19 42H369" stroke="#3a343a" stroke-width="1"/>
+  <text x="19" y="68" class="display" font-size="17.5" font-weight="700" letter-spacing="-0.4" fill="#f2edeb">Text-to-Speech &amp; Audio</text>
+  <text x="19" y="91" class="sans" font-size="12.5" fill="#b4aaad">Voice cloning, voice design, multi-speaker scenes,</text>
+  <text x="19" y="110" class="sans" font-size="12.5" fill="#b4aaad">audio infilling, emotion editing, and sound effects.</text>
+  <rect x="19" y="128" width="350" height="27" rx="4" fill="#161518" stroke="#342e35" stroke-width="1"/>
+  <text x="31" y="145.5" class="mono" font-size="11" fill="#f5f1ee"><tspan fill="#ff8b63">mlx_speech.tts</tspan>.load("fish-s2-pro")</text>
+
+  <!-- Card 2: Speech Recognition (x=407..793) -->
+  <rect x="407" y="3" width="386" height="170" rx="10" fill="#0d0c0f"/>
+  <rect x="407" y="1" width="386" height="170" rx="10" fill="#171619" stroke="#3a343a" stroke-width="1"/>
+  <circle cx="431" cy="23" r="5" stroke="#ff8b63" stroke-width="1.6"/>
+  <circle cx="431" cy="23" r="1.8" fill="#ff8b63"/>
+  <text x="446" y="27" class="mono" font-size="10" letter-spacing="0.7" fill="#b4aaad">02 / TRANSCRIPTION</text>
+  <rect x="693" y="14" width="82" height="19" rx="4" fill="#302321" stroke="#513833" stroke-width="1"/>
+  <text x="734" y="27" class="mono" font-size="9.5" font-weight="600" letter-spacing="0.4" text-anchor="middle" fill="#ff9b77">6 FAMILIES</text>
+  <path d="M425 42H775" stroke="#3a343a" stroke-width="1"/>
+  <text x="425" y="68" class="display" font-size="17.5" font-weight="700" letter-spacing="-0.4" fill="#f2edeb">Offline &amp; Streaming ASR</text>
+  <text x="425" y="91" class="sans" font-size="12.5" fill="#b4aaad">Multilingual batch recognition and low-latency</text>
+  <text x="425" y="110" class="sans" font-size="12.5" fill="#b4aaad">live sessions up to unlimited audio duration.</text>
+  <rect x="425" y="128" width="350" height="27" rx="4" fill="#161518" stroke="#342e35" stroke-width="1"/>
+  <text x="437" y="145.5" class="mono" font-size="11" fill="#f5f1ee"><tspan fill="#ff8b63">mlx_speech.asr</tspan>.load("qwen3-asr-1.7b")</text>
+
+  <!-- Card 3: Forced Alignment (x=813..1199) -->
+  <rect x="813" y="3" width="386" height="170" rx="10" fill="#0d0c0f"/>
+  <rect x="813" y="1" width="386" height="170" rx="10" fill="#171619" stroke="#3a343a" stroke-width="1"/>
+  <path d="M832 18v10M842 18v10M832 23h10" stroke="#ff8b63" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="852" y="27" class="mono" font-size="10" letter-spacing="0.7" fill="#b4aaad">03 / ALIGNMENT</text>
+  <rect x="1105" y="14" width="76" height="19" rx="4" fill="#302321" stroke="#513833" stroke-width="1"/>
+  <text x="1143" y="27" class="mono" font-size="9.5" font-weight="600" letter-spacing="0.4" text-anchor="middle" fill="#ff9b77">1 FAMILY</text>
+  <path d="M831 42H1181" stroke="#3a343a" stroke-width="1"/>
+  <text x="831" y="68" class="display" font-size="17.5" font-weight="700" letter-spacing="-0.4" fill="#f2edeb">Word &amp; Character Timing</text>
+  <text x="831" y="91" class="sans" font-size="12.5" fill="#b4aaad">Single-pass 80 ms boundary timestamps for known</text>
+  <text x="831" y="110" class="sans" font-size="12.5" fill="#b4aaad">Chinese and English transcripts against speech.</text>
+  <rect x="831" y="128" width="350" height="27" rx="4" fill="#161518" stroke="#342e35" stroke-width="1"/>
+  <text x="843" y="145.5" class="mono" font-size="11" fill="#f5f1ee"><tspan fill="#ff8b63">mlx_speech.align</tspan>.load("models/...")</text>
+</svg>

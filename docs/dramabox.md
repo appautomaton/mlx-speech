@@ -188,5 +188,3 @@ phases). v5 ships for 32 GB+ Macs.
 ## References
 
 - DramaBox upstream: `.references/DramaBox/` (see `docs/references.md`).
-- Plan: `plans/v5-dramabox.md` (locked at rev4, marked Done after the v5
-  smoke test landed).
