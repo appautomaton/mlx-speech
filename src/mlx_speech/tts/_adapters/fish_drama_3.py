@@ -43,8 +43,12 @@ class FishDrama3Adapter:
         self._runtime = runtime
 
     @classmethod
-    def from_dir(cls, model_dir: Path) -> FishDrama3Adapter:
-        return cls(FishDrama3Runtime.from_dir(model_dir))
+    def from_dir(
+        cls, model_dir: Path, *, dense_int8: bool = False, mix6: bool = False
+    ) -> FishDrama3Adapter:
+        return cls(
+            FishDrama3Runtime.from_dir(model_dir, dense_int8=dense_int8, mix6=mix6)
+        )
 
     def prepare_reference(
         self,

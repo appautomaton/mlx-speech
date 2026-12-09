@@ -201,7 +201,9 @@ def test_runtime_builds_the_codec_from_codec_pth(tmp_path, monkeypatch):
         lambda path: calls.append(Path(path)) or "codec",
     )
     monkeypatch.setattr(
-        generation, "load_fish_drama_3_model", lambda path, dense_int8: "model"
+        generation,
+        "load_fish_drama_3_model",
+        lambda path, dense_int8, mix6=False: "model",
     )
     monkeypatch.setattr(generation.Tokenizer, "from_file", lambda path: "tokenizer")
 
@@ -306,3 +308,201 @@ def test_min_max_quantization_beats_mx_quantize_on_fp8_experts():
     builtin = error(*mx.quantize(w, group_size=64, bits=8))
     assert ours < builtin
     assert ours < 1e-2
+
+
+def test_upstream_mix6_requantizes_gate_up_6bit_and_down_8bit_in_ram(tmp_path):
+    import mlx.nn as nn
+
+    from mlx_speech.models.fish_drama_3.checkpoint import (
+        UPSTREAM_EXPERT_QUANTIZATION_MIX6,
+    )
+
+    release = tmp_path / "drama-3"
+    tensors = write_tiny_release(release)
+
+    model = load_fish_drama_3_model(release, mix6=True)
+    assert model.config.expert_quantization == UPSTREAM_EXPERT_QUANTIZATION_MIX6
+
+    text = model.config.text
+    params = dict(tree_flatten(model.parameters()))
+    for layer in range(text.num_hidden_layers):
+        experts = model.backbone.layers[layer].mlp.experts
+        assert experts.gate_proj.bits == 6
+        assert experts.up_proj.bits == 6
+        assert experts.down_proj.bits == 8
+        assert experts.gate_proj.group_size == 64
+        assert experts.down_proj.group_size == 64
+        assert experts.gate_proj.scales.dtype == mx.bfloat16
+        assert experts.gate_proj.biases.dtype == mx.bfloat16
+        assert experts.down_proj.scales.dtype == mx.bfloat16
+        assert experts.gate_proj.weight.shape[-1] == text.hidden_size * 6 // 32
+        assert experts.down_proj.weight.shape[-1] == text.moe_intermediate_size * 8 // 32
+
+        for proj in EXPERT_PROJECTIONS:
+            bits = UPSTREAM_EXPERT_QUANTIZATION_MIX6.bits_for(proj)
+            prefix = _EXPERT_PREFIX.format(layer=layer, proj=proj)
+            restored = mx.dequantize(
+                params[f"{prefix}.weight"],
+                params[f"{prefix}.scales"],
+                params[f"{prefix}.biases"],
+                group_size=UPSTREAM_EXPERT_QUANTIZATION_MIX6.group_size,
+                bits=bits,
+            )
+            exact = np.stack(
+                [
+                    block_oracle(
+                        tensors[f"{source}.weight"], tensors[f"{source}.weight_scale_inv"]
+                    )
+                    for source in (
+                        _UPSTREAM_EXPERT.format(layer=layer, expert=e, proj=proj)
+                        for e in range(text.num_experts)
+                    )
+                ]
+            )
+            rel_err = np.linalg.norm(
+                np.array(restored.astype(mx.float32), dtype=np.float64) - exact
+            ) / np.linalg.norm(exact)
+            assert rel_err < (1e-2 if bits == 8 else 4e-2), (layer, proj, rel_err)
+
+    # Non-expert dense tensors stay BF16
+    assert model.backbone.embed_tokens.weight.dtype == mx.bfloat16
+    assert model.backbone.layers[0].mlp.gate.weight.dtype == mx.bfloat16
+
+    # Exercise both unsorted (ids.size < 64) and sorted_indices=True (ids.size >= 64) MoE paths
+    for seq_len in (2, 40):
+        cache = model.backbone.make_cache(capacity=seq_len + 4)
+        hidden = model.backbone(
+            mx.ones((1, seq_len, text.hidden_size), dtype=mx.bfloat16), cache
+        )
+        mx.eval(hidden)
+        assert hidden.shape == (1, seq_len, text.hidden_size)
+        assert mx.all(mx.isfinite(hidden)).item()
+
+    # Coexistence with dense_int8=True and materialize=False
+    combo = load_fish_drama_3_model(
+        release, materialize=False, dense_int8=True, mix6=True
+    )
+    assert combo.backbone.layers[0].mlp.experts.gate_proj.bits == 6
+    assert combo.backbone.layers[0].mlp.experts.down_proj.bits == 8
+    assert isinstance(combo.backbone.layers[0].mlp.shared_expert.gate_proj, nn.QuantizedLinear)
+    assert isinstance(combo.backbone.layers[0].mlp.gate, nn.Linear)
+    cache = combo.backbone.make_cache(capacity=4)
+    out = combo.backbone(mx.ones((1, 2, text.hidden_size), dtype=mx.bfloat16), cache)
+    mx.eval(out)
+    assert mx.all(mx.isfinite(out)).item()
+
+
+def test_mlx_format_mix6_weights_load_and_reject_mix6_flag(tmp_path):
+    quantization = {
+        "bits": 6,
+        "group_size": 64,
+        "mode": "affine",
+        "down_proj_bits": 8,
+    }
+    config = FishDrama3Config.from_dict(
+        tiny_payload(fp8=False) | {"quantization": quantization}
+    )
+    assert config.expert_quantization == ExpertQuantization(
+        bits=6, group_size=64, mode="affine", down_proj_bits=8
+    )
+    assert config.expert_quantization.to_dict() == quantization
+
+    mx.random.seed(6)
+    stored = FishDrama3Model(config)
+    stored.set_dtype(mx.bfloat16)
+    for layer in stored.backbone.layers:
+        for proj in EXPERT_PROJECTIONS:
+            linear = getattr(layer.mlp.experts, proj)
+            proj_bits = config.expert_quantization.bits_for(proj)
+            assert linear.bits == proj_bits
+            dense = mx.random.normal(
+                (linear.weight.shape[0], linear.weight.shape[1], linear.scales.shape[2] * 64)
+            ).astype(mx.bfloat16)
+            linear.weight, linear.scales, linear.biases = mx.quantize(
+                dense, group_size=64, bits=proj_bits
+            )
+    weights = dict(tree_flatten(stored.parameters()))
+    mx.save_safetensors(str(tmp_path / "model.safetensors"), weights)
+    (tmp_path / "config.json").write_text(
+        json.dumps(tiny_payload(fp8=False) | {"quantization": quantization})
+    )
+
+    loaded = load_fish_drama_3_model(tmp_path)
+    assert loaded.config.expert_quantization == config.expert_quantization
+    assert loaded.backbone.layers[0].mlp.experts.gate_proj.bits == 6
+    assert loaded.backbone.layers[0].mlp.experts.down_proj.bits == 8
+    for name, value in tree_flatten(loaded.parameters()):
+        assert mx.array_equal(value, weights[name]).item(), name
+
+    cache = loaded.backbone.make_cache(capacity=4)
+    out = loaded.backbone(
+        mx.ones((1, 2, loaded.config.text.hidden_size), dtype=mx.bfloat16), cache
+    )
+    mx.eval(out)
+    assert mx.all(mx.isfinite(out)).item()
+
+    with pytest.raises(ValueError, match="mix6=True applies only"):
+        load_fish_drama_3_model(tmp_path, mix6=True)
+
+
+def test_expert_quantization_and_switch_linear_validation():
+    from mlx_speech.models.fish_drama_3.layers import QuantizedSwitchLinear
+
+    # Canonicalization: down_proj_bits == bits normalizes to None
+    q = ExpertQuantization(bits=8, group_size=64, down_proj_bits=8)
+    assert q == ExpertQuantization(bits=8, group_size=64)
+    assert q.down_proj_bits is None
+    assert "down_proj_bits" not in q.to_dict()
+
+    with pytest.raises(ValueError, match="bits must be one of"):
+        ExpertQuantization(bits=7, group_size=64)
+    with pytest.raises(ValueError, match="bits must be an integer"):
+        ExpertQuantization(bits=True, group_size=64)
+    with pytest.raises(ValueError, match="group_size must be one of"):
+        ExpertQuantization(bits=6, group_size=16)
+    with pytest.raises(ValueError, match="down_proj_bits must be one of"):
+        ExpertQuantization(bits=6, group_size=64, down_proj_bits=7)
+    with pytest.raises(ValueError, match="projection must be one of"):
+        ExpertQuantization(bits=6, group_size=64, down_proj_bits=8).bits_for("down")
+
+    # FishDrama3Config.from_dict validation on quantization field
+    with pytest.raises(ValueError, match="mapping"):
+        FishDrama3Config.from_dict(tiny_payload(fp8=False) | {"quantization": "int6"})
+    with pytest.raises(ValueError, match="specify 'bits' and 'group_size'"):
+        FishDrama3Config.from_dict(tiny_payload(fp8=False) | {"quantization": {"bits": 6}})
+    with pytest.raises(ValueError, match="integer"):
+        FishDrama3Config.from_dict(
+            tiny_payload(fp8=False) | {"quantization": {"bits": 6.5, "group_size": 64}}
+        )
+    with pytest.raises(ValueError, match="integer"):
+        FishDrama3Config.from_dict(
+            tiny_payload(fp8=False)
+            | {"quantization": {"bits": 6, "group_size": 64, "down_proj_bits": True}}
+        )
+
+    # QuantizedSwitchLinear divisibility guard
+    with pytest.raises(ValueError, match="divisible by group_size"):
+        QuantizedSwitchLinear(2, 96, 64, ExpertQuantization(bits=6, group_size=64))
+
+
+def test_runtime_and_adapter_from_dir_forward_mix6_flag(tmp_path, monkeypatch):
+    from mlx_speech.tts._adapters import fish_drama_3 as adapter_mod
+
+    seen = {}
+    monkeypatch.setattr(generation.FishS2Codec, "from_codec_pth", lambda path: "codec")
+    monkeypatch.setattr(generation.Tokenizer, "from_file", lambda path: "tokenizer")
+
+    def fake_load(path, **kwargs):
+        seen["path"] = path
+        seen["kwargs"] = kwargs
+        return "model"
+
+    monkeypatch.setattr(generation, "load_fish_drama_3_model", fake_load)
+    runtime = generation.FishDrama3Runtime.from_dir(tmp_path, dense_int8=True, mix6=True)
+    assert runtime.model == "model"
+    assert seen == {"path": tmp_path, "kwargs": {"dense_int8": True, "mix6": True}}
+
+    seen.clear()
+    adapter = adapter_mod.FishDrama3Adapter.from_dir(tmp_path, dense_int8=False, mix6=True)
+    assert adapter._runtime.model == "model"
+    assert seen == {"path": tmp_path, "kwargs": {"dense_int8": False, "mix6": True}}

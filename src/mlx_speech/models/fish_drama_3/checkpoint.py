@@ -41,6 +41,11 @@ _FP8_NAN_BITS = 0x7F
 
 # How the routed experts are held when the upstream release is loaded directly.
 UPSTREAM_EXPERT_QUANTIZATION = ExpertQuantization(bits=8, group_size=64)
+# Optional mixed-6-bit in-RAM policy: 6-bit gate/up projections (via MLX fused
+# mx.quantize) with 8-bit down_proj writing back into the residual stream.
+UPSTREAM_EXPERT_QUANTIZATION_MIX6 = ExpertQuantization(
+    bits=6, group_size=64, down_proj_bits=8
+)
 
 
 def expert_prefix(layer: int, projection: str) -> str:
@@ -135,11 +140,22 @@ def requantize_experts(
     weight: mx.array, scale_inv: mx.array, quantization: ExpertQuantization
 ) -> tuple[mx.array, mx.array, mx.array]:
     """Stacked block-FP8 experts ``[experts, out, in]`` as MLX affine-quantized
-    (weight, scales, biases), fitted to the exact FP8 values in fp32: rounding them
-    to bf16 first would add error and hold a second copy."""
+    (weight, scales, biases).
+
+    For 2/4/8-bit, fits min-max bins directly in fp32 against bf16 scales/biases.
+    For 6-bit, feeds bf16 values into MLX's fused ``mx.quantize`` kernel so scales,
+    biases, and packed codes all align on the bf16 grid without post-hoc truncation.
+    """
     if quantization.mode != "affine":
         raise NotImplementedError("only affine expert quantization is supported")
     exact = dequantize_fp8_blocks(weight, scale_inv)
+    if quantization.bits == 6:
+        return mx.quantize(
+            exact.astype(mx.bfloat16),
+            group_size=quantization.group_size,
+            bits=6,
+            mode="affine",
+        )
     return quantize_min_max(exact, quantization.group_size, quantization.bits)
 
 
@@ -194,7 +210,9 @@ def upstream_weights(
             scale = mx.stack(
                 [tensor(f"{base}.{e}.{proj}.weight_scale_inv") for e in range(experts)]
             )
-            packed, scales, biases = requantize_experts(weight, scale, quantization)
+            packed, scales, biases = requantize_experts(
+                weight, scale, quantization.for_projection(proj)
+            )
             mx.eval(packed, scales, biases)
             del weight, scale
             prefix = expert_prefix(layer, proj)
