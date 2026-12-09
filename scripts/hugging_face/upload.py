@@ -38,6 +38,11 @@ MODELS: dict[str, tuple[str, str, bool]] = {
         "models/cohere/cohere_transcribe/mlx-int8",
         False,
     ),
+    "cohere-transcribe-2.0-6bit": (
+        "appautomaton/cohere-transcribe-2.0-6bit-mlx",
+        "models/cohere/cohere_transcribe_2/mlx-6bit",
+        True,
+    ),
     # bf16 weights are already published; re-publish only to refresh the card
     # (push the card as README.md — see scripts/hugging_face/model_cards/).
     "qwen3-asr-1.7b-int8": (
