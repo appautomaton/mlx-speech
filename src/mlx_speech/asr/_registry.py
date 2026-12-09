@@ -26,6 +26,8 @@ def _resolve_asr_family(model_dir: Path) -> str:
 
     if model_type == "cohere_asr":
         return "cohere"
+    if model_type == "cohere_asr_v2":
+        return "cohere_v2"
     if model_type == "granite_speech":
         return "granite"
     if model_type == "qwen3_asr":

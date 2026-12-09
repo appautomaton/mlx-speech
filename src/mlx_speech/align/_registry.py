@@ -21,8 +21,11 @@ def _resolve_align_family(model_dir: Path) -> str:
     thinker_type = thinker.get("model_type", "") if isinstance(thinker, dict) else ""
     if payload.get("model_type") == "qwen3_asr" and "forced_aligner" in str(thinker_type):
         return "qwen3_forced_aligner"
+    if payload.get("model_type") == "cohere_asr_v2":
+        return "cohere_v2"
 
     raise ValueError(
         f"{model_dir} is not a forced-alignment checkpoint "
-        f"(model_type {payload.get('model_type')!r}). Supported: Qwen3-ForcedAligner."
+        f"(model_type {payload.get('model_type')!r}). "
+        "Supported: Qwen3-ForcedAligner, Cohere Transcribe 2."
     )
