@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 326" width="800" height="326" role="img" aria-label="Cohere Transcribe 2.0 Mixed 6-Bit MLX Precision Map">
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+  </style>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="798" height="324" rx="12" fill="#0D1117" stroke="#30363D" stroke-width="1.2"/>
+
+  <!-- Header -->
+  <text x="24" y="35" class="sans" font-size="13.5" font-weight="700" letter-spacing="0.3" fill="#F0F6FC">COHERE TRANSCRIBE 2.0 · MIXED 6-BIT MLX</text>
+  <text x="24" y="53" class="sans" font-size="11" fill="#8B949E">Calibrated four-tier precision map (mix6-early8-rest32-dec16)</text>
+
+  <rect x="562" y="21" width="214" height="30" rx="6" fill="#21262D" stroke="#30363D" stroke-width="1"/>
+  <text x="669" y="40" text-anchor="middle" class="mono" font-size="10.8" font-weight="600" fill="#F0F6FC">4.04 GiB → 2.08 GiB (-48%)</text>
+
+  <!-- Subsampler Box (BF16) -->
+  <rect x="24" y="88" width="78" height="66" rx="8" fill="#1F2937" stroke="#475569" stroke-width="1.2"/>
+  <text x="63" y="112" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#E2E8F0">Subsampler</text>
+  <text x="63" y="128" text-anchor="middle" class="mono" font-size="9.5" fill="#8B949E">8x Conv2d</text>
+  <text x="63" y="143" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#E2E8F0">BF16</text>
+
+  <!-- Arrow Sub -> Enc -->
+  <line x1="102" y1="121" x2="111" y2="121" stroke="#6E7681" stroke-width="1.5"/>
+  <polygon points="110,117.5 116,121 110,124.5" fill="#6E7681"/>
+
+  <!-- 48-Layer FastConformer Encoder Container -->
+  <rect x="116" y="78" width="498" height="86" rx="8" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <text x="126" y="96" class="mono" font-size="9.2" font-weight="600" letter-spacing="0.4" fill="#8B949E">48-LAYER FASTCONFORMER v2 ENCODER (576 QUANTIZED LINEARS)</text>
+
+  <!-- 48 Layer Bars -->
+    <rect x="126.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="136.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="146.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="156.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="166.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="176.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="186.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="196.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="206.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="216.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="226.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="236.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="246.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="256.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="266.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="276.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="286.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="296.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="306.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="316.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="326.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="336.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="346.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="356.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="366.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+    <rect x="376.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="386.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="396.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="406.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="416.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="426.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="436.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="446.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="456.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="466.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="476.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="486.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="496.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="506.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="516.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="526.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="536.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="546.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="556.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="566.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="576.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="586.0" y="106" width="7.6" height="38" rx="1.5" fill="#14B8A6"/>
+    <rect x="596.0" y="106" width="7.6" height="38" rx="1.5" fill="#3B82F6"/>
+
+  <!-- Layer Ticks -->
+  <text x="129.8" y="157" text-anchor="middle" class="mono" font-size="9" font-weight="600" fill="#93C5FD">L0</text>
+  <text x="209.8" y="157" text-anchor="middle" class="mono" font-size="9" font-weight="600" fill="#93C5FD">L8</text>
+  <text x="369.8" y="157" text-anchor="middle" class="mono" font-size="9" font-weight="600" fill="#93C5FD">L24</text>
+  <text x="599.8" y="157" text-anchor="middle" class="mono" font-size="9" font-weight="600" fill="#93C5FD">L47</text>
+
+  <!-- Arrow Enc -> Dec -->
+  <line x1="614" y1="121" x2="623" y2="121" stroke="#6E7681" stroke-width="1.5"/>
+  <polygon points="622,117.5 628,121 622,124.5" fill="#6E7681"/>
+
+  <!-- Decoder + Tied Embed Box (BF16) -->
+  <rect x="628" y="88" width="148" height="66" rx="8" fill="#1F2937" stroke="#475569" stroke-width="1.2"/>
+  <text x="702" y="112" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#E2E8F0">Decoder &amp; Embed</text>
+  <text x="702" y="128" text-anchor="middle" class="mono" font-size="9.2" fill="#8B949E">Bridge · 8L GQA · 16K</text>
+  <text x="702" y="143" text-anchor="middle" class="mono" font-size="9.2" font-weight="600" fill="#E2E8F0">BF16 (Unquantized)</text>
+
+  <!-- FP32 Alignment Head Taps -->
+  <line x1="209.8" y1="164" x2="209.8" y2="182" stroke="#F59E0B" stroke-width="1.5"/>
+  <polygon points="206.3,180 209.8,186 213.3,180" fill="#F59E0B"/>
+
+  <rect x="122" y="186" width="164" height="40" rx="7" fill="#2B210B" stroke="#92400E" stroke-width="1.1"/>
+  <text x="204" y="203" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#FCD34D">80 ms CTC Head</text>
+  <text x="204" y="218" text-anchor="middle" class="mono" font-size="9.2" fill="#FCD34D">FP32 · Layer 8 tap</text>
+
+  <line x1="369.8" y1="164" x2="369.8" y2="182" stroke="#F59E0B" stroke-width="1.5"/>
+  <polygon points="366.3,180 369.8,186 373.3,180" fill="#F59E0B"/>
+
+  <rect x="298" y="186" width="172" height="40" rx="7" fill="#2B210B" stroke="#92400E" stroke-width="1.1"/>
+  <text x="384" y="203" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#FCD34D">10 ms Boundary Head</text>
+  <text x="384" y="218" text-anchor="middle" class="mono" font-size="9.2" fill="#FCD34D">FP32 · Layer 24 + Mel</text>
+
+  <!-- Verified Metric Callout -->
+  <rect x="484" y="186" width="292" height="40" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.1"/>
+  <text x="630" y="202" text-anchor="middle" class="sans" font-size="9.8" font-weight="600" fill="#8B949E">Verified on 50 EN+ZH clips vs BF16</text>
+  <text x="630" y="218" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#F0F6FC">KLD 9.4e-5 · ΔWER 0.00% · 99.7% 0ms</text>
+
+  <!-- Divider -->
+  <line x1="24" y1="244" x2="776" y2="244" stroke="#21262D" stroke-width="1"/>
+
+  <!-- 4-Tier Legend Ledger -->
+  <!-- Tier 1: FP32 -->
+  <rect x="24" y="260" width="10" height="10" rx="2" fill="#F59E0B"/>
+  <text x="40" y="269" class="mono" font-size="10.5" font-weight="700" fill="#F0F6FC">FP32</text>
+  <text x="40" y="284" class="mono" font-size="10" font-weight="600" fill="#8B949E">81 MiB (3.8%)</text>
+  <text x="40" y="299" class="sans" font-size="9.5" fill="#6E7681">Dual alignment heads</text>
+
+  <!-- Tier 2: BF16 -->
+  <rect x="212" y="260" width="10" height="10" rx="2" fill="#94A3B8"/>
+  <text x="228" y="269" class="mono" font-size="10.5" font-weight="700" fill="#F0F6FC">BF16</text>
+  <text x="228" y="284" class="mono" font-size="10" font-weight="600" fill="#8B949E">303 MiB (14.2%)</text>
+  <text x="228" y="299" class="sans" font-size="9.5" fill="#6E7681">Decoder, embed, subsampler</text>
+
+  <!-- Tier 3: INT8 g=32 -->
+  <rect x="400" y="260" width="10" height="10" rx="2" fill="#3B82F6"/>
+  <text x="416" y="269" class="mono" font-size="10.5" font-weight="700" fill="#F0F6FC">INT8 · g=32</text>
+  <text x="416" y="284" class="mono" font-size="10" font-weight="600" fill="#8B949E">484 MiB (22.7%)</text>
+  <text x="416" y="299" class="sans" font-size="9.5" fill="#6E7681">11 layers (L0–8, 24, 47)</text>
+
+  <!-- Tier 4: INT6 g=32 -->
+  <rect x="588" y="260" width="10" height="10" rx="2" fill="#14B8A6"/>
+  <text x="604" y="269" class="mono" font-size="10.5" font-weight="700" fill="#F0F6FC">INT6 · g=32</text>
+  <text x="604" y="284" class="mono" font-size="10" font-weight="600" fill="#8B949E">1.24 GiB (59.3%)</text>
+  <text x="604" y="299" class="sans" font-size="9.5" fill="#6E7681">37 bulk encoder layers</text>
+</svg>

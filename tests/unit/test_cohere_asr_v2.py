@@ -660,3 +660,130 @@ def test_tiny_runtime_decode_bounds_chunks_and_adapters() -> None:
     tiny_wav = rng.standard_normal(400).astype(np.float32) * 0.1
     with pytest.raises(ValueError, match="Forced alignment failed"):
         align_adapter.generate(tiny_wav, "hello world hello world hello world", language="en")
+
+
+def test_mixed_precision_quantization_save_reload_roundtrip(tmp_path: Path) -> None:
+    import mlx.nn as nn
+
+    from mlx_speech.models.cohere_asr_v2 import (
+        CohereAsrV2ForConditionalGeneration,
+        CohereAsrV2QuantizationConfig,
+        get_cohere_asr_v2_quantization,
+        load_checkpoint_into_model,
+        load_cohere_asr_v2_checkpoint,
+        quantize_cohere_asr_v2_model,
+        save_cohere_asr_v2_model,
+    )
+
+    cfg = _tiny_config()
+
+    model = CohereAsrV2ForConditionalGeneration(cfg)
+    model.set_dtype(mx.bfloat16)
+    model.alignment_head.set_dtype(mx.float32)
+    model.eval()
+
+    qcfg = CohereAsrV2QuantizationConfig(
+        bits=6,
+        group_size=32,
+        mode="affine",
+        high_precision_encoder_layers=(0, 3),
+        high_precision_bits=8,
+        high_precision_group_size=32,
+        quantize_decoder=False,
+        quantize_embeddings=False,
+        recipe="mix6-test",
+    )
+    quantize_cohere_asr_v2_model(model, qcfg)
+    mx.eval(model.parameters())
+
+    # Verify mixed precision placement
+    assert isinstance(model.encoder.layers[0].self_attn.q_proj, nn.QuantizedLinear)
+    assert model.encoder.layers[0].self_attn.q_proj.bits == 8
+    assert model.encoder.layers[0].self_attn.q_proj.group_size == 32
+    assert isinstance(model.encoder.layers[1].self_attn.q_proj, nn.QuantizedLinear)
+    assert model.encoder.layers[1].self_attn.q_proj.bits == 6
+    assert model.encoder.layers[1].self_attn.q_proj.group_size == 32
+    assert isinstance(model.encoder.layers[3].feed_forward1.down_proj, nn.QuantizedLinear)
+    assert model.encoder.layers[3].feed_forward1.down_proj.bits == 8
+    assert isinstance(model.decoder.layers[0].self_attn.q_proj, nn.Linear)
+    assert isinstance(model.decoder.embed_tokens, nn.Embedding)
+    assert isinstance(model.encoder.subsampling.linear, nn.Linear)
+    assert isinstance(model.alignment_head.ctc_head, nn.Linear)
+    assert model.alignment_head.ctc_head.weight.dtype == mx.float32
+
+    # Stage a fake source directory with supporting files + alignment_tokenizer/
+    src_dir = tmp_path / "src"
+    (src_dir / "alignment_tokenizer").mkdir(parents=True)
+    (src_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (src_dir / "alignment_tokenizer" / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (src_dir / "fp8_scales.safetensors").write_bytes(b"ignored")
+
+    out_dir = tmp_path / "mlx-6bit"
+    save_cohere_asr_v2_model(
+        model,
+        out_dir,
+        config=cfg,
+        quantization=qcfg,
+        copy_supporting_from=src_dir,
+    )
+    assert (out_dir / "model.safetensors").is_file()
+    assert (out_dir / "config.json").is_file()
+    assert (out_dir / "tokenizer.json").is_file()
+    assert (out_dir / "alignment_tokenizer" / "tokenizer.json").is_file()
+    assert not (out_dir / "fp8_scales.safetensors").exists()
+
+    # Reload strictly into a fresh model and verify bit-exact forward parity
+    reloaded_ckpt = load_cohere_asr_v2_checkpoint(out_dir)
+    loaded_qcfg = get_cohere_asr_v2_quantization(reloaded_ckpt.config)
+    assert loaded_qcfg == qcfg
+
+    reloaded = CohereAsrV2ForConditionalGeneration(reloaded_ckpt.config)
+    report = load_checkpoint_into_model(reloaded, reloaded_ckpt, strict=True)
+    assert report.is_exact_match
+    reloaded.eval()
+
+    assert isinstance(reloaded.encoder.layers[0].self_attn.q_proj, nn.QuantizedLinear)
+    assert reloaded.encoder.layers[0].self_attn.q_proj.bits == 8
+    assert isinstance(reloaded.encoder.layers[1].self_attn.q_proj, nn.QuantizedLinear)
+    assert reloaded.encoder.layers[1].self_attn.q_proj.bits == 6
+    assert isinstance(reloaded.decoder.layers[0].self_attn.q_proj, nn.Linear)
+    assert reloaded.alignment_head.ctc_head.weight.dtype == mx.float32
+
+    feats = mx.random.normal((1, 24, 16)).astype(mx.bfloat16)
+    mask = mx.ones((1, 24), dtype=mx.bool_)
+    enc_a, _, al_a = model.encode(feats, mask, return_alignment_logits=True, has_padding=False)
+    enc_b, _, al_b = reloaded.encode(feats, mask, return_alignment_logits=True, has_padding=False)
+    toks = mx.array([[1, 2, 3]], dtype=mx.int32)
+    dec_a = model.decode(toks, encoder_states=enc_a)
+    dec_b = reloaded.decode(toks, encoder_states=enc_b)
+    mx.eval(enc_a, enc_b, dec_a, dec_b, al_a.word_timestamp_logits, al_b.word_timestamp_logits)
+
+    assert np.array_equal(np.asarray(enc_a.astype(mx.float32)), np.asarray(enc_b.astype(mx.float32)))
+    assert np.array_equal(np.asarray(dec_a.astype(mx.float32)), np.asarray(dec_b.astype(mx.float32)))
+    assert np.array_equal(
+        np.asarray(al_a.word_timestamp_logits), np.asarray(al_b.word_timestamp_logits)
+    )
+
+
+def test_quantization_config_validation(tmp_path: Path) -> None:
+    from mlx_speech.models.cohere_asr_v2 import (
+        CohereAsrV2ForConditionalGeneration,
+        CohereAsrV2QuantizationConfig,
+        save_cohere_asr_v2_model,
+    )
+
+    with pytest.raises(ValueError, match="Unsupported quantization mode"):
+        CohereAsrV2QuantizationConfig(mode="int4")
+    with pytest.raises(ValueError, match="Unsupported affine bits"):
+        CohereAsrV2QuantizationConfig(bits=5)
+    with pytest.raises(ValueError, match="Unsupported group_size"):
+        CohereAsrV2QuantizationConfig(group_size=16)
+    with pytest.raises(ValueError, match="mxfp8 requires"):
+        CohereAsrV2QuantizationConfig(mode="mxfp8", bits=6, group_size=32)
+    with pytest.raises(ValueError, match="non-negative"):
+        CohereAsrV2QuantizationConfig(high_precision_encoder_layers=(-1,))
+
+    cfg = _tiny_config()
+    model = CohereAsrV2ForConditionalGeneration(cfg)
+    with pytest.raises(ValueError, match="must differ"):
+        save_cohere_asr_v2_model(model, tmp_path, config=cfg, copy_supporting_from=tmp_path)

@@ -47,3 +47,31 @@ def test_upstream_checkpoint_loads_strictly(
     report = load_checkpoint_into_model(model, ckpt, strict=True)
     assert report.is_exact_match
     assert model.encoder.out_norm.weight.dtype == mx.bfloat16
+
+
+def test_mixed_6bit_checkpoint_loads_strictly() -> None:
+    import mlx.nn as nn
+
+    from mlx_speech.models.cohere_asr_v2 import get_cohere_asr_v2_quantization
+
+    model_dir = Path("models/cohere/cohere_transcribe_2/mlx-6bit")
+    if not (model_dir / "model.safetensors").is_file():
+        pytest.skip(f"Cohere Transcribe 2 mixed 6-bit checkpoint not present: {model_dir}")
+
+    ckpt = load_cohere_asr_v2_checkpoint(model_dir)
+    qcfg = get_cohere_asr_v2_quantization(ckpt.config)
+    assert qcfg is not None
+    assert qcfg.bits == 6
+    assert qcfg.group_size == 32
+    assert qcfg.high_precision_bits == 8
+
+    model = CohereAsrV2ForConditionalGeneration(ckpt.config)
+    report = load_checkpoint_into_model(model, ckpt, strict=True)
+    assert report.is_exact_match
+    assert isinstance(model.encoder.layers[0].self_attn.q_proj, nn.QuantizedLinear)
+    assert model.encoder.layers[0].self_attn.q_proj.bits == 8
+    assert isinstance(model.encoder.layers[9].self_attn.q_proj, nn.QuantizedLinear)
+    assert model.encoder.layers[9].self_attn.q_proj.bits == 6
+    assert isinstance(model.decoder.layers[0].self_attn.q_proj, nn.Linear)
+    assert model.decoder.embed_tokens.weight.dtype == mx.bfloat16
+    assert model.alignment_head.ctc_head.weight.dtype == mx.float32

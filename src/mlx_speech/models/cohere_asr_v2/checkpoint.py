@@ -1,10 +1,13 @@
-"""Pure-MLX checkpoint loading and explicit weight remapping for Cohere Transcribe 2."""
+"""Pure-MLX checkpoint loading, mixed-precision quantization, and remapping for Cohere Transcribe 2."""
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -12,6 +15,252 @@ from mlx.utils import tree_flatten
 
 from ...checkpoints.sharded import load_state_dict
 from .config import CohereAsrV2Config
+
+_ENC_LAYER_RE = re.compile(r"^encoder\.layers\.(\d+)\.")
+_SUPPORTED_AFFINE_BITS = (4, 6, 8)
+_SUPPORTED_GROUP_SIZES = (32, 64, 128)
+_DEFAULT_HIGH_PRECISION_ENCODER_LAYERS: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6, 7, 8, 24, 47)
+
+
+@dataclass(frozen=True)
+class CohereAsrV2QuantizationConfig:
+    """Mixed-precision MLX quantization policy for Cohere Transcribe 2.
+
+    The default recipe (`mix6-early8-rest32-dec16`) keeps `alignment_head` in FP32,
+    the full decoder, tied embeddings, encoder bridge, subsampling, norms, and depthwise
+    convolutions in BF16, sensitive encoder layers (`0..8`, `24`, `47`) in affine 8-bit
+    (`group_size=32`), and the remaining encoder linear projections in affine 6-bit
+    (`group_size=32`).
+    """
+
+    bits: int = 6
+    group_size: int = 32
+    mode: str = "affine"
+    high_precision_encoder_layers: tuple[int, ...] = _DEFAULT_HIGH_PRECISION_ENCODER_LAYERS
+    high_precision_bits: int = 8
+    high_precision_group_size: int = 32
+    quantize_decoder: bool = False
+    quantize_embeddings: bool = False
+    recipe: str = "mix6-early8-rest32-dec16"
+
+    def __post_init__(self) -> None:
+        if self.mode not in ("affine", "mxfp8"):
+            raise ValueError(f"Unsupported quantization mode: {self.mode!r}")
+        if self.mode == "mxfp8":
+            if self.bits != 8 or self.group_size != 32:
+                raise ValueError("mxfp8 requires bits=8 and group_size=32")
+            if self.high_precision_encoder_layers and (
+                self.high_precision_bits != 8 or self.high_precision_group_size != 32
+            ):
+                raise ValueError("mxfp8 high-precision layers require bits=8 and group_size=32")
+        else:
+            if self.bits not in _SUPPORTED_AFFINE_BITS:
+                raise ValueError(
+                    f"Unsupported affine bits={self.bits}; expected one of {_SUPPORTED_AFFINE_BITS}"
+                )
+            if self.group_size not in _SUPPORTED_GROUP_SIZES:
+                raise ValueError(
+                    f"Unsupported group_size={self.group_size}; expected one of {_SUPPORTED_GROUP_SIZES}"
+                )
+            if self.high_precision_bits not in _SUPPORTED_AFFINE_BITS:
+                raise ValueError(
+                    f"Unsupported high_precision_bits={self.high_precision_bits}; "
+                    f"expected one of {_SUPPORTED_AFFINE_BITS}"
+                )
+            if self.high_precision_group_size not in _SUPPORTED_GROUP_SIZES:
+                raise ValueError(
+                    f"Unsupported high_precision_group_size={self.high_precision_group_size}; "
+                    f"expected one of {_SUPPORTED_GROUP_SIZES}"
+                )
+        if any(idx < 0 for idx in self.high_precision_encoder_layers):
+            raise ValueError("high_precision_encoder_layers indices must be non-negative")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "bits": self.bits,
+            "group_size": self.group_size,
+            "mode": self.mode,
+            "high_precision_encoder_layers": list(self.high_precision_encoder_layers),
+            "high_precision_bits": self.high_precision_bits,
+            "high_precision_group_size": self.high_precision_group_size,
+            "quantize_decoder": self.quantize_decoder,
+            "quantize_embeddings": self.quantize_embeddings,
+            "recipe": self.recipe,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "CohereAsrV2QuantizationConfig":
+        raw_layers = data.get("high_precision_encoder_layers")
+        layers = (
+            tuple(int(i) for i in raw_layers)
+            if raw_layers is not None
+            else ()
+        )
+        bits = int(data.get("bits", 6))
+        group_size = int(data.get("group_size", 32))
+        return cls(
+            bits=bits,
+            group_size=group_size,
+            mode=str(data.get("mode", "affine")),
+            high_precision_encoder_layers=layers,
+            high_precision_bits=int(data.get("high_precision_bits", bits)),
+            high_precision_group_size=int(data.get("high_precision_group_size", group_size)),
+            quantize_decoder=bool(data.get("quantize_decoder", False)),
+            quantize_embeddings=bool(data.get("quantize_embeddings", False)),
+            recipe=str(data.get("recipe", f"int{bits}-g{group_size}")),
+        )
+
+
+def get_cohere_asr_v2_quantization(
+    config: CohereAsrV2Config,
+) -> CohereAsrV2QuantizationConfig | None:
+    payload = config.extra.get("quantization")
+    if not isinstance(payload, dict):
+        return None
+    return CohereAsrV2QuantizationConfig.from_dict(payload)
+
+
+def quantize_cohere_asr_v2_model(
+    model: nn.Module,
+    quantization: CohereAsrV2QuantizationConfig | None = None,
+    *,
+    state_dict: dict[str, mx.array] | None = None,
+) -> nn.Module:
+    """Apply or reconstruct MLX mixed-precision quantization on a Cohere Transcribe 2 model.
+
+    When `state_dict` is provided (checkpoint load path), per-module `(bits, group_size, mode)`
+    are derived directly from the saved `.weight`, `.scales`, and `.biases` tensors so any
+    uniform or mixed-precision MLX checkpoint reconstructs cleanly under strict validation.
+    """
+    if state_dict is not None:
+        default_mode = quantization.mode if quantization is not None else "affine"
+
+        def _from_state_dict(path: str, module: Any) -> bool | dict[str, Any]:
+            if not isinstance(module, (nn.Linear, nn.Embedding)):
+                return False
+            scales_key = f"{path}.scales"
+            if scales_key not in state_dict:
+                return False
+            weight_key = f"{path}.weight"
+            if weight_key not in state_dict:
+                raise ValueError(f"Quantized module {path!r} is missing {weight_key!r}")
+            in_dim = int(module.weight.shape[-1])
+            scale_groups = int(state_dict[scales_key].shape[-1])
+            packed_cols = int(state_dict[weight_key].shape[-1])
+            if scale_groups <= 0 or in_dim % scale_groups != 0:
+                raise ValueError(
+                    f"Cannot infer group_size for {path!r}: in_dim={in_dim}, "
+                    f"scales.shape={tuple(state_dict[scales_key].shape)}"
+                )
+            if (packed_cols * 32) % in_dim != 0:
+                raise ValueError(
+                    f"Cannot infer bits for {path!r}: in_dim={in_dim}, "
+                    f"weight.shape={tuple(state_dict[weight_key].shape)}"
+                )
+            group_size = in_dim // scale_groups
+            bits = (packed_cols * 32) // in_dim
+            mode = "affine" if f"{path}.biases" in state_dict else default_mode
+            return {"group_size": group_size, "bits": bits, "mode": mode}
+
+        nn.quantize(model, class_predicate=_from_state_dict)
+        return model
+
+    if quantization is None:
+        quantization = CohereAsrV2QuantizationConfig()
+
+    hi_layers = set(quantization.high_precision_encoder_layers)
+
+    def _from_policy(path: str, module: Any) -> bool | dict[str, Any]:
+        if path.startswith(("alignment_head.", "encoder.subsampling.")) or path == "decoder.encoder_bridge":
+            return False
+        if isinstance(module, nn.Linear):
+            in_dim = int(module.weight.shape[-1])
+            enc_match = _ENC_LAYER_RE.match(path)
+            if enc_match is not None:
+                layer_idx = int(enc_match.group(1))
+                if layer_idx in hi_layers:
+                    bits = quantization.high_precision_bits
+                    gs = quantization.high_precision_group_size
+                else:
+                    bits = quantization.bits
+                    gs = quantization.group_size
+                if in_dim % gs != 0:
+                    return False
+                return {"group_size": gs, "bits": bits, "mode": quantization.mode}
+            if quantization.quantize_decoder and path.startswith("decoder.layers."):
+                if in_dim % quantization.group_size != 0:
+                    return False
+                return {
+                    "group_size": quantization.group_size,
+                    "bits": quantization.bits,
+                    "mode": quantization.mode,
+                }
+            return False
+        if isinstance(module, nn.Embedding) and quantization.quantize_embeddings:
+            in_dim = int(module.weight.shape[-1])
+            if in_dim % quantization.group_size != 0:
+                return False
+            return {
+                "group_size": quantization.group_size,
+                "bits": quantization.bits,
+                "mode": quantization.mode,
+            }
+        return False
+
+    nn.quantize(model, class_predicate=_from_policy)
+    return model
+
+
+def save_cohere_asr_v2_model(
+    model: nn.Module,
+    output_dir: str | Path,
+    *,
+    config: CohereAsrV2Config,
+    quantization: CohereAsrV2QuantizationConfig | None = None,
+    copy_supporting_from: str | Path | None = None,
+) -> Path:
+    """Save a Cohere Transcribe 2 MLX model (BF16 or mixed-precision quantized) to disk."""
+    output_path = Path(output_dir)
+    if (
+        copy_supporting_from is not None
+        and output_path.resolve() == Path(copy_supporting_from).resolve()
+    ):
+        raise ValueError("Output directory must differ from the source checkpoint directory")
+
+    output_path.mkdir(parents=True, exist_ok=True)
+    weights = tree_flatten(model.parameters(), destination={})
+    mx.eval(list(weights.values()))
+
+    metadata = {
+        "format": "mlx",
+        "quantization": quantization.recipe if quantization is not None else "bf16",
+    }
+    weights_file = output_path / "model.safetensors"
+    mx.save_safetensors(str(weights_file), weights, metadata=metadata)
+
+    payload = config.to_dict()
+    if quantization is not None:
+        payload["quantization"] = quantization.to_dict()
+    else:
+        payload.pop("quantization", None)
+    with (output_path / "config.json").open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2, ensure_ascii=False)
+        handle.write("\n")
+
+    if copy_supporting_from is not None:
+        src_dir = Path(copy_supporting_from)
+        skip_names = {"config.json", "README.md", "model.safetensors.index.json"}
+        for item in sorted(src_dir.iterdir()):
+            if item.name.startswith(".") or item.name in skip_names:
+                continue
+            if item.is_file():
+                if item.suffix == ".safetensors":
+                    continue
+                shutil.copy2(item, output_path / item.name)
+            elif item.is_dir() and item.name == "alignment_tokenizer":
+                shutil.copytree(item, output_path / item.name, dirs_exist_ok=True)
+
+    return weights_file
 
 
 @dataclass(frozen=True)
@@ -338,6 +587,13 @@ def load_checkpoint_into_model(
     *,
     strict: bool = True,
 ) -> AlignmentReport:
+    quantization = get_cohere_asr_v2_quantization(checkpoint.config)
+    has_quantized_tensors = any(k.endswith(".scales") for k in checkpoint.state_dict)
+    if quantization is not None or has_quantized_tensors:
+        quantize_cohere_asr_v2_model(
+            model, quantization, state_dict=checkpoint.state_dict
+        )
+
     report = validate_checkpoint_against_model(model, checkpoint)
     if strict and not report.is_exact_match:
         details = []
