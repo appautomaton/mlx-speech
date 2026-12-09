@@ -42,5 +42,9 @@ def load(path: str | Path) -> AlignModel:
         from ._adapters.qwen3_forced_aligner import Qwen3ForcedAlignerAdapter
 
         return Qwen3ForcedAlignerAdapter.from_dir(model_dir)
+    if family == "cohere_v2":
+        from ._adapters.cohere_v2 import CohereV2AlignAdapter
+
+        return CohereV2AlignAdapter.from_dir(model_dir)
 
     raise ValueError(f"Unsupported alignment family: {family!r}")

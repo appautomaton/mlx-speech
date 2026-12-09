@@ -55,6 +55,10 @@ def load(
         from ._adapters.cohere import CohereASRAdapter
 
         return CohereASRAdapter.from_dir(model_dir)
+    if family == "cohere_v2":
+        from ._adapters.cohere_v2 import CohereV2ASRAdapter
+
+        return CohereV2ASRAdapter.from_dir(model_dir)
     if family == "granite":
         from ._adapters.granite_speech import GraniteSpeechASRAdapter
 
