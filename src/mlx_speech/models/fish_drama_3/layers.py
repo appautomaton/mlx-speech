@@ -375,13 +375,13 @@ class RoutedExperts(nn.Module):
     ):
         super().__init__()
         self.gate_proj = QuantizedSwitchLinear(
-            num_experts, hidden, intermediate, quantization
+            num_experts, hidden, intermediate, quantization.for_projection("gate_proj")
         )
         self.up_proj = QuantizedSwitchLinear(
-            num_experts, hidden, intermediate, quantization
+            num_experts, hidden, intermediate, quantization.for_projection("up_proj")
         )
         self.down_proj = QuantizedSwitchLinear(
-            num_experts, intermediate, hidden, quantization
+            num_experts, intermediate, hidden, quantization.for_projection("down_proj")
         )
 
     def __call__(self, x: mx.array, ids: mx.array, weights: mx.array) -> mx.array:

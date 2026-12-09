@@ -210,14 +210,38 @@ class FishDrama3AudioDecoderConfig:
 
 @dataclass(frozen=True)
 class ExpertQuantization:
-    """MLX quantization the routed experts are held in."""
+    """MLX quantization the routed experts are held in.
+
+    ``down_proj_bits``, when set, keeps each routed expert's ``down_proj`` at a
+    separate bit width (for example, 8-bit ``down_proj`` with 6-bit ``gate_proj``
+    and ``up_proj``).
+    """
 
     bits: int
     group_size: int
     mode: str = "affine"
+    down_proj_bits: int | None = None
+
+    def bits_for(self, projection: str) -> int:
+        if projection == "down_proj" and self.down_proj_bits is not None:
+            return self.down_proj_bits
+        return self.bits
+
+    def for_projection(self, projection: str) -> ExpertQuantization:
+        bits = self.bits_for(projection)
+        if bits == self.bits and self.down_proj_bits is None:
+            return self
+        return ExpertQuantization(bits=bits, group_size=self.group_size, mode=self.mode)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"bits": self.bits, "group_size": self.group_size, "mode": self.mode}
+        payload: dict[str, Any] = {
+            "bits": self.bits,
+            "group_size": self.group_size,
+            "mode": self.mode,
+        }
+        if self.down_proj_bits is not None:
+            payload["down_proj_bits"] = self.down_proj_bits
+        return payload
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -289,6 +313,11 @@ class FishDrama3Config:
                     bits=int(mlx_quant["bits"]),
                     group_size=int(mlx_quant["group_size"]),
                     mode=str(mlx_quant.get("mode", "affine")),
+                    down_proj_bits=(
+                        None
+                        if mlx_quant.get("down_proj_bits") is None
+                        else int(mlx_quant["down_proj_bits"])
+                    ),
                 )
             ),
         )

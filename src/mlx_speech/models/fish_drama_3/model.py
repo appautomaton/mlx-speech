@@ -12,7 +12,11 @@ import mlx.nn as nn
 from ...checkpoints.sharded import load_state_dict
 from .audio_decoder import FishDrama3AudioDecoder
 from .backbone import FishDrama3Backbone
-from .checkpoint import UPSTREAM_EXPERT_QUANTIZATION, upstream_weights
+from .checkpoint import (
+    UPSTREAM_EXPERT_QUANTIZATION,
+    UPSTREAM_EXPERT_QUANTIZATION_MIX6,
+    upstream_weights,
+)
 from .config import FishDrama3Config
 
 
@@ -68,12 +72,17 @@ class FishDrama3Model(nn.Module):
 
 
 def load_fish_drama_3_model(
-    model_dir: str | Path, *, materialize: bool = True, dense_int8: bool = False
+    model_dir: str | Path,
+    *,
+    materialize: bool = True,
+    dense_int8: bool = False,
+    mix6: bool = False,
 ):
     """Load the upstream release as is, or MLX-format weights, every weight strictly.
 
-    The release's block-FP8 experts are requantized in memory to MLX int8, one
-    projection at a time; nothing is written. MLX-format weights load as their
+    The release's block-FP8 experts are requantized in memory to MLX int8 (or, with
+    ``mix6=True``, 6-bit gate/up projections and 8-bit down_proj at group_size=64),
+    one projection at a time; nothing is written. MLX-format weights load as their
     config's quantization records them, whatever their bits and group size.
     materialize reads every weight into memory now rather than on first use.
     dense_int8 packs the dense BF16 projections as affine int8 (groups of 64)
@@ -81,13 +90,17 @@ def load_fish_drama_3_model(
     model_dir = Path(model_dir)
     config = FishDrama3Config.from_path(model_dir)
     if config.fp8_experts:
-        weights = list(
-            upstream_weights(model_dir, config, UPSTREAM_EXPERT_QUANTIZATION)
+        expert_quant = (
+            UPSTREAM_EXPERT_QUANTIZATION_MIX6 if mix6 else UPSTREAM_EXPERT_QUANTIZATION
         )
-        config = replace(
-            config, fp8_experts=False, expert_quantization=UPSTREAM_EXPERT_QUANTIZATION
-        )
+        weights = list(upstream_weights(model_dir, config, expert_quant))
+        config = replace(config, fp8_experts=False, expert_quantization=expert_quant)
     elif config.expert_quantization is not None:
+        if mix6:
+            raise ValueError(
+                "mix6=True applies only when loading an upstream FP8 Drama 3 release; "
+                f"{model_dir} is already MLX-quantized ({config.expert_quantization})"
+            )
         weights = list(load_state_dict(model_dir).weights.items())
     else:
         raise ValueError(

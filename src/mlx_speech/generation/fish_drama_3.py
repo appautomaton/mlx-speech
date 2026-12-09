@@ -244,14 +244,24 @@ class FishDrama3Runtime:
     _head: _PromptHead | None = field(default=None, init=False, repr=False)
 
     @classmethod
-    def from_dir(cls, model_dir: str | Path, *, dense_int8: bool = False) -> FishDrama3Runtime:
+    def from_dir(
+        cls,
+        model_dir: str | Path,
+        *,
+        dense_int8: bool = False,
+        mix6: bool = False,
+    ) -> FishDrama3Runtime:
         """Load the upstream release as is, or MLX-format weights.
 
         dense_int8 packs the dense BF16 projections as int8 once loaded, for faster
-        decoding; see load_fish_drama_3_model."""
+        decoding; mix6 requantizes upstream FP8 routed experts to 6-bit gate/up and
+        8-bit down_proj in memory; see load_fish_drama_3_model."""
         resolved = Path(model_dir)
+        load_kwargs: dict[str, bool] = {"dense_int8": dense_int8}
+        if mix6:
+            load_kwargs["mix6"] = True
         return cls(
-            model=load_fish_drama_3_model(resolved, dense_int8=dense_int8),
+            model=load_fish_drama_3_model(resolved, **load_kwargs),
             tokenizer=Tokenizer.from_file(str(resolved / "tokenizer.json")),
             # Both ship the S2 Pro codec as the release does, codec.pth.
             codec=FishS2Codec.from_codec_pth(resolved / "codec.pth"),

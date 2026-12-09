@@ -306,3 +306,101 @@ def test_min_max_quantization_beats_mx_quantize_on_fp8_experts():
     builtin = error(*mx.quantize(w, group_size=64, bits=8))
     assert ours < builtin
     assert ours < 1e-2
+
+
+def test_upstream_mix6_requantizes_gate_up_6bit_and_down_8bit_in_ram(tmp_path):
+    from mlx_speech.models.fish_drama_3.checkpoint import (
+        UPSTREAM_EXPERT_QUANTIZATION_MIX6,
+    )
+
+    release = tmp_path / "drama-3"
+    write_tiny_release(release)
+
+    model = load_fish_drama_3_model(release, mix6=True)
+    assert model.config.expert_quantization == UPSTREAM_EXPERT_QUANTIZATION_MIX6
+
+    experts = model.backbone.layers[0].mlp.experts
+    assert experts.gate_proj.bits == 6
+    assert experts.up_proj.bits == 6
+    assert experts.down_proj.bits == 8
+    assert experts.gate_proj.group_size == 64
+    assert experts.down_proj.group_size == 64
+    assert experts.gate_proj.scales.dtype == mx.bfloat16
+    assert experts.gate_proj.biases.dtype == mx.bfloat16
+    assert experts.down_proj.scales.dtype == mx.bfloat16
+    assert experts.gate_proj.weight.shape[-1] == model.config.text.hidden_size * 6 // 32
+    assert experts.down_proj.weight.shape[-1] == (
+        model.config.text.moe_intermediate_size * 8 // 32
+    )
+    # Non-expert dense tensors stay BF16
+    assert model.backbone.embed_tokens.weight.dtype == mx.bfloat16
+    assert model.backbone.layers[0].mlp.gate.weight.dtype == mx.bfloat16
+
+    # Forward pass runs cleanly end-to-end with mixed 6-bit / 8-bit experts
+    cache = model.backbone.make_cache(capacity=4)
+    hidden = model.backbone(
+        mx.ones((1, 2, model.config.text.hidden_size), dtype=mx.bfloat16), cache
+    )
+    mx.eval(hidden)
+    assert hidden.shape == (1, 2, model.config.text.hidden_size)
+    assert mx.all(mx.isfinite(hidden)).item()
+
+
+def test_mlx_format_mix6_weights_load_and_reject_mix6_flag(tmp_path):
+    quantization = {
+        "bits": 6,
+        "group_size": 64,
+        "mode": "affine",
+        "down_proj_bits": 8,
+    }
+    config = FishDrama3Config.from_dict(
+        tiny_payload(fp8=False) | {"quantization": quantization}
+    )
+    assert config.expert_quantization == ExpertQuantization(
+        bits=6, group_size=64, mode="affine", down_proj_bits=8
+    )
+    assert config.expert_quantization.to_dict() == quantization
+
+    mx.random.seed(6)
+    stored = FishDrama3Model(config)
+    for proj in EXPERT_PROJECTIONS:
+        linear = getattr(stored.backbone.layers[0].mlp.experts, proj)
+        proj_bits = config.expert_quantization.bits_for(proj)
+        assert linear.bits == proj_bits
+        dense = mx.random.normal(
+            (linear.weight.shape[0], linear.weight.shape[1], linear.scales.shape[2] * 64)
+        )
+        linear.weight, linear.scales, linear.biases = mx.quantize(
+            dense, group_size=64, bits=proj_bits
+        )
+    weights = dict(tree_flatten(stored.parameters()))
+    mx.save_safetensors(str(tmp_path / "model.safetensors"), weights)
+    (tmp_path / "config.json").write_text(
+        json.dumps(tiny_payload(fp8=False) | {"quantization": quantization})
+    )
+
+    loaded = load_fish_drama_3_model(tmp_path)
+    assert loaded.config.expert_quantization == config.expert_quantization
+    assert loaded.backbone.layers[0].mlp.experts.gate_proj.bits == 6
+    assert loaded.backbone.layers[0].mlp.experts.down_proj.bits == 8
+    for name, value in tree_flatten(loaded.parameters()):
+        assert mx.array_equal(value, weights[name]).item(), name
+
+    with pytest.raises(ValueError, match="mix6=True applies only"):
+        load_fish_drama_3_model(tmp_path, mix6=True)
+
+
+def test_runtime_from_dir_forwards_mix6_flag(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(generation.FishS2Codec, "from_codec_pth", lambda path: "codec")
+    monkeypatch.setattr(generation.Tokenizer, "from_file", lambda path: "tokenizer")
+
+    def fake_load(path, **kwargs):
+        seen["path"] = path
+        seen["kwargs"] = kwargs
+        return "model"
+
+    monkeypatch.setattr(generation, "load_fish_drama_3_model", fake_load)
+    runtime = generation.FishDrama3Runtime.from_dir(tmp_path, dense_int8=True, mix6=True)
+    assert runtime.model == "model"
+    assert seen == {"path": tmp_path, "kwargs": {"dense_int8": True, "mix6": True}}
