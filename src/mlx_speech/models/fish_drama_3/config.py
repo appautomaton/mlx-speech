@@ -208,6 +208,17 @@ class FishDrama3AudioDecoderConfig:
         return cls(**{field.name: data[field.name] for field in fields(cls)})
 
 
+_VALID_EXPERT_BITS = (2, 3, 4, 5, 6, 8)
+_VALID_EXPERT_GROUP_SIZES = (32, 64, 128)
+_VALID_EXPERT_PROJECTIONS = ("gate_proj", "up_proj", "down_proj")
+
+
+def _require_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer, got {value!r}")
+    return value
+
+
 @dataclass(frozen=True)
 class ExpertQuantization:
     """MLX quantization the routed experts are held in.
@@ -222,7 +233,31 @@ class ExpertQuantization:
     mode: str = "affine"
     down_proj_bits: int | None = None
 
+    def __post_init__(self) -> None:
+        bits = _require_int(self.bits, "bits")
+        if bits not in _VALID_EXPERT_BITS:
+            raise ValueError(
+                f"bits must be one of {_VALID_EXPERT_BITS}; got {bits!r}"
+            )
+        group_size = _require_int(self.group_size, "group_size")
+        if group_size not in _VALID_EXPERT_GROUP_SIZES:
+            raise ValueError(
+                f"group_size must be one of {_VALID_EXPERT_GROUP_SIZES}; got {group_size!r}"
+            )
+        if self.down_proj_bits is not None:
+            down_bits = _require_int(self.down_proj_bits, "down_proj_bits")
+            if down_bits not in _VALID_EXPERT_BITS:
+                raise ValueError(
+                    f"down_proj_bits must be one of {_VALID_EXPERT_BITS}; got {down_bits!r}"
+                )
+            if down_bits == bits:
+                object.__setattr__(self, "down_proj_bits", None)
+
     def bits_for(self, projection: str) -> int:
+        if projection not in _VALID_EXPERT_PROJECTIONS:
+            raise ValueError(
+                f"projection must be one of {_VALID_EXPERT_PROJECTIONS}; got {projection!r}"
+            )
         if projection == "down_proj" and self.down_proj_bits is not None:
             return self.down_proj_bits
         return self.bits
@@ -294,6 +329,27 @@ class FishDrama3Config:
                 f"[{FP8_BLOCK_SIZE}, {FP8_BLOCK_SIZE}] is supported"
             )
         mlx_quant = data.get("quantization")
+        parsed_quant: ExpertQuantization | None = None
+        if mlx_quant is not None:
+            if not isinstance(mlx_quant, dict):
+                raise ValueError(
+                    f"quantization must be a mapping, got {type(mlx_quant).__name__}"
+                )
+            if "bits" not in mlx_quant or "group_size" not in mlx_quant:
+                raise ValueError("quantization must specify 'bits' and 'group_size'")
+            raw_down = mlx_quant.get("down_proj_bits")
+            parsed_quant = ExpertQuantization(
+                bits=_require_int(mlx_quant["bits"], "quantization.bits"),
+                group_size=_require_int(
+                    mlx_quant["group_size"], "quantization.group_size"
+                ),
+                mode=str(mlx_quant.get("mode", "affine")),
+                down_proj_bits=(
+                    None
+                    if raw_down is None
+                    else _require_int(raw_down, "quantization.down_proj_bits")
+                ),
+            )
         eos = data.get("eos_token_id", data["text_config"].get("eos_token_id"))
         if eos is None:
             raise ValueError("config has no eos_token_id")
@@ -306,20 +362,7 @@ class FishDrama3Config:
             semantic_end_token_id=data["semantic_end_token_id"],
             eos_token_id=eos,
             fp8_experts=fp8 is not None,
-            expert_quantization=(
-                None
-                if mlx_quant is None
-                else ExpertQuantization(
-                    bits=int(mlx_quant["bits"]),
-                    group_size=int(mlx_quant["group_size"]),
-                    mode=str(mlx_quant.get("mode", "affine")),
-                    down_proj_bits=(
-                        None
-                        if mlx_quant.get("down_proj_bits") is None
-                        else int(mlx_quant["down_proj_bits"])
-                    ),
-                )
-            ),
+            expert_quantization=parsed_quant,
         )
 
     @classmethod

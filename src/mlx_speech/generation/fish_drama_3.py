@@ -257,11 +257,10 @@ class FishDrama3Runtime:
         decoding; mix6 requantizes upstream FP8 routed experts to 6-bit gate/up and
         8-bit down_proj in memory; see load_fish_drama_3_model."""
         resolved = Path(model_dir)
-        load_kwargs: dict[str, bool] = {"dense_int8": dense_int8}
-        if mix6:
-            load_kwargs["mix6"] = True
         return cls(
-            model=load_fish_drama_3_model(resolved, **load_kwargs),
+            model=load_fish_drama_3_model(
+                resolved, dense_int8=dense_int8, mix6=mix6
+            ),
             tokenizer=Tokenizer.from_file(str(resolved / "tokenizer.json")),
             # Both ship the S2 Pro codec as the release does, codec.pth.
             codec=FishS2Codec.from_codec_pth(resolved / "codec.pth"),

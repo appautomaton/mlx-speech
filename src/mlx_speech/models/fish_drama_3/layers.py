@@ -337,6 +337,16 @@ class QuantizedSwitchLinear(nn.Module):
         super().__init__()
         if quantization.mode != "affine":
             raise NotImplementedError("only affine expert quantization is supported")
+        if input_dims % quantization.group_size != 0:
+            raise ValueError(
+                f"input_dims ({input_dims}) must be divisible by "
+                f"group_size ({quantization.group_size})"
+            )
+        if (input_dims * quantization.bits) % 32 != 0:
+            raise ValueError(
+                f"input_dims * bits ({input_dims} * {quantization.bits}) "
+                "must be divisible by 32"
+            )
         self.group_size = quantization.group_size
         self.bits = quantization.bits
         groups = input_dims // quantization.group_size

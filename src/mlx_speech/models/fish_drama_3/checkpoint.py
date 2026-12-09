@@ -140,16 +140,22 @@ def requantize_experts(
     weight: mx.array, scale_inv: mx.array, quantization: ExpertQuantization
 ) -> tuple[mx.array, mx.array, mx.array]:
     """Stacked block-FP8 experts ``[experts, out, in]`` as MLX affine-quantized
-    (weight, scales, biases), fitted to the exact FP8 values in fp32: rounding them
-    to bf16 first would add error and hold a second copy."""
+    (weight, scales, biases).
+
+    For 2/4/8-bit, fits min-max bins directly in fp32 against bf16 scales/biases.
+    For 6-bit, feeds bf16 values into MLX's fused ``mx.quantize`` kernel so scales,
+    biases, and packed codes all align on the bf16 grid without post-hoc truncation.
+    """
     if quantization.mode != "affine":
         raise NotImplementedError("only affine expert quantization is supported")
     exact = dequantize_fp8_blocks(weight, scale_inv)
     if quantization.bits == 6:
-        packed, scales, biases = mx.quantize(
-            exact, group_size=quantization.group_size, bits=6, mode="affine"
+        return mx.quantize(
+            exact.astype(mx.bfloat16),
+            group_size=quantization.group_size,
+            bits=6,
+            mode="affine",
         )
-        return packed, scales.astype(mx.bfloat16), biases.astype(mx.bfloat16)
     return quantize_min_max(exact, quantization.group_size, quantization.bits)
 
 
