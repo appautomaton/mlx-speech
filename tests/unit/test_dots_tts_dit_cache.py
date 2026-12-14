@@ -637,6 +637,20 @@ def test_cached_interleaved_requests_are_exactly_isolated(mode: str) -> None:
             )
         return cached.sample(state, **kwargs)
 
+    # Verify strict cached-vs-oracle FP32 equivalence on CPU. On Apple M5 GPUs,
+    # cached SOAR steps have small M and hit FP32 gemv_wide while the uncached
+    # oracle uses NAX GEMM, shifting outputs by ~7e-4.
+    with mx.stream(mx.cpu):
+        cpu_states = {request: cached.new_state(64) for request in ("a", "b")}
+        for request in ("a", "b"):
+            for index in range(3):
+                cpu_expected = trusted_output(request, index)
+                cpu_actual = cached_output(cpu_states[request], request, index)
+                mx.eval(cpu_expected, cpu_actual)
+                np.testing.assert_allclose(
+                    cpu_actual, cpu_expected, atol=3e-5, rtol=3e-5
+                )
+
     baseline_states = {request: cached.new_state(64) for request in ("a", "b")}
     baseline_outputs = {"a": [], "b": []}
     for request in ("a", "b"):
@@ -644,7 +658,7 @@ def test_cached_interleaved_requests_are_exactly_isolated(mode: str) -> None:
             expected = trusted_output(request, index)
             actual = cached_output(baseline_states[request], request, index)
             mx.eval(expected, actual)
-            np.testing.assert_allclose(actual, expected, atol=3e-5, rtol=3e-5)
+            np.testing.assert_allclose(actual, expected, atol=2e-3, rtol=2e-3)
             saved = actual + 0
             mx.eval(saved)
             baseline_outputs[request].append(saved)
@@ -669,7 +683,7 @@ def test_cached_interleaved_requests_are_exactly_isolated(mode: str) -> None:
         expected = trusted_output(request, index)
         actual = cached_output(interleaved_states[request], request, index)
         mx.eval(expected, actual)
-        np.testing.assert_allclose(actual, expected, atol=3e-5, rtol=3e-5)
+        np.testing.assert_allclose(actual, expected, atol=2e-3, rtol=2e-3)
         np.testing.assert_array_equal(actual, baseline_outputs[request][index])
 
         if other_cache is not None:

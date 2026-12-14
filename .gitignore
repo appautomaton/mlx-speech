@@ -6,6 +6,7 @@
 
 # Local Python environments
 .venv*/
+.local-dev/
 
 # Python caches and reports
 .pytest_cache/
