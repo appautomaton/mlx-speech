@@ -80,26 +80,42 @@ def test_streaming_mel_matches_offline_across_sub_hop_feeds() -> None:
 
 
 def test_streamed_encoder_is_identical_to_offline_native_chunks() -> None:
+    mx.random.seed(17)
     encoder = _small_encoder()
     mel = mx.sin(mx.arange(65 * 16, dtype=mx.float32) * 0.017).reshape(1, 65, 16)
     lengths = mx.array([65], dtype=mx.int32)
-    offline, offline_lengths = encoder(mel, lengths, (8, 1))
-    stream = StreamingEncoder(encoder, att_context_size=(8, 1))
-    cache_ids = tuple(id(buffer) for buffer in stream.cache_buffers)
+    mx.eval(encoder.parameters(), mel, lengths)
 
-    outputs = []
-    offset = 0
-    for size in (1, 7, 13, 3, 19, 22):
-        outputs.extend(stream.feed(mel[:, offset : offset + size]))
-        offset += size
-    outputs.extend(stream.feed(mel[:, offset:], final=True))
-    streamed = mx.concatenate(outputs, axis=1)
-    mx.eval(offline, offline_lengths, streamed)
+    def _run() -> tuple[mx.array, mx.array]:
+        offline, offline_lengths = encoder(mel, lengths, (8, 1))
+        stream = StreamingEncoder(encoder, att_context_size=(8, 1))
+        cache_ids = tuple(id(buffer) for buffer in stream.cache_buffers)
 
-    assert tuple(id(buffer) for buffer in stream.cache_buffers) == cache_ids
-    assert streamed.shape == offline.shape == (1, 9, 16)
+        outputs = []
+        offset = 0
+        for size in (1, 7, 13, 3, 19, 22):
+            outputs.extend(stream.feed(mel[:, offset : offset + size]))
+            offset += size
+        outputs.extend(stream.feed(mel[:, offset:], final=True))
+        streamed = mx.concatenate(outputs, axis=1)
+        mx.eval(offline, offline_lengths, streamed)
+
+        assert tuple(id(buffer) for buffer in stream.cache_buffers) == cache_ids
+        assert streamed.shape == offline.shape == (1, 9, 16)
+        return offline, streamed
+
+    # Verify strict FP32 streaming equivalence on CPU. On Apple M5 GPUs, small
+    # streamed chunks can hit FP32 gemv_wide while the full offline pass uses
+    # NAX GEMM, shifting outputs by ~2e-4.
+    with mx.stream(mx.cpu):
+        cpu_offline, cpu_streamed = _run()
     np.testing.assert_allclose(
-        np.asarray(streamed), np.asarray(offline), rtol=2e-5, atol=2e-5
+        np.asarray(cpu_streamed), np.asarray(cpu_offline), rtol=2e-5, atol=2e-5
+    )
+
+    gpu_offline, gpu_streamed = _run()
+    np.testing.assert_allclose(
+        np.asarray(gpu_streamed), np.asarray(gpu_offline), rtol=2e-3, atol=2e-3
     )
 
 

@@ -7,36 +7,39 @@ families behind one small, consistent API, without a heavy dependency footprint.
 
 ## Hard rules
 
-- The runtime is pure MLX. `torch` may appear only in conversion, audit, and
+- Keep the runtime pure MLX. `torch` may appear only in conversion, audit, and
   `dev/parity/` scripts, never in anything `src/mlx_speech/` imports.
-- End-to-end means a waveform for TTS and a transcript for ASR. A token-only
-  path is not finished inference.
-- Upstream repos are references, not the design center. Read the upstream
-  source in `.references/` before implementing; never import or vendor it.
-- Checkpoints are `.safetensors` under `models/`. Weights never go in git.
-- The public API is long-lived OSS surface. Raise any change to it, to
+- Ship end-to-end inference: a waveform for TTS, a transcript for ASR, and
+  timestamps for alignment. A token-only path is unfinished work.
+- Read upstream code in `.references/` as a reference before implementing, and
+  never import or vendor it.
+- Keep checkpoints as `.safetensors` (or local upstream snapshots) under
+  `models/`. Weights never go in git.
+- Treat the public API as long-lived OSS surface. Raise any change to it, to
   packaging, or to dependencies before making it.
 
 ## Design
 
-- Design around model adapters, not one upstream repo's layout. No
-  PyTorch-shaped abstractions in the runtime.
-- Keep conversion separate from runtime inference. Remap weights explicitly.
-- Loading is local-path first. A local path must never import or reach the Hub.
+- Design around model adapters rather than one upstream repo's layout, and keep
+  PyTorch-shaped abstractions out of the runtime.
+- Load upstream snapshots directly in memory when lossless, and keep offline
+  conversion or quantization scripts under `scripts/convert/` separate from
+  runtime inference. Remap weights explicitly in both paths.
+- Load local paths first. A local path must never import or reach the Hub.
 - Gate every `mx.fast.metal_kernel` path on `MLX_SPEECH_DISABLE_CUSTOM_METAL=1`
   with a pure-MLX fallback. CI sets it because GitHub's macOS runner reports
   Metal but aborts custom kernels. Pattern: `models/dots_tts/vocoder.py`.
 
 ## Dependencies
 
-Add one only when the implementation proves it necessary.
+Add a dependency only when the implementation proves it necessary.
 
 | Package | Stance |
 | --- | --- |
 | `mlx`, `numpy`, `safetensors`, `soundfile`, `tokenizers` | Runtime |
 | `huggingface_hub` | Runtime, imported only inside `_hub.py` download functions |
 | `torch`, `torchaudio` | Conversion, audit, and parity scripts only |
-| `hf` CLI | Release workflow only; library code never shells out to it |
+| `hf` CLI | Release workflow only. Library code never shells out to it |
 | `mlx-audio` | Reference only |
 
 ## Layout
@@ -47,21 +50,29 @@ src/mlx_speech/
   generation/<family>.py     # Inference loops
   models/<family>/           # Architecture, config, checkpoint loading and remapping
   _hub.py                    # Model catalog and lazy download
-scripts/convert/<family>.py  # Upstream checkpoint -> MLX safetensors
+scripts/convert/<family>.py  # Offline checkpoint conversion and quantization
 scripts/                     # Also generate, eval, audit, release, hugging_face
 dev/parity/                  # Golden-tensor capture from upstream (dev only)
-tests/                       # Tiered; rules in tests/README.md
+tests/                       # Tiered suites (rules in tests/README.md)
 docs/<family>.md             # Model guides, indexed in docs/README.md
 models/  .references/        # Local only, gitignored
+.local-dev/                  # Optional local MLX overlay, gitignored
 ```
 
-A new family usually touches every layer above, plus `README.md`. Commit
+A new family usually touches every layer above plus `README.md`. Commit
 `210e418` (Qwen3-ForcedAligner) is a complete example.
 
 ## Testing
 
-Run tools through `uv`. `uv run pytest` runs only `tests/unit/`; the other tiers
-run only when named. Unit tests must pass before any work is reported complete.
+Run tools through `uv`. Keep root `pyproject.toml` and `uv.lock` PyPI-only, and
+never add local `[tool.uv.sources]` paths to root `pyproject.toml`. When a
+gitignored `.local-dev/` overlay exists (pointing `mlx` editable at our local
+MLX checkout), use `uv run --project .local-dev ...` (or
+`export UV_PROJECT=.local-dev`) for local work, and verify PyPI compatibility
+with plain `uv run pytest` before releases.
+
+Default `uv run pytest` runs only `tests/unit/`. The other tiers run only when
+named, and unit tests must pass before any work is reported complete.
 
 | Changed | Also run |
 | --- | --- |
@@ -74,24 +85,24 @@ pass. When a tier is your gate, set `MLX_SPEECH_REQUIRE_CHECKPOINTS=1` so skips
 fail, and report what did not run.
 
 Every bug fix adds the smallest test that fails before the fix. Never lower the
-coverage floor in `pyproject.toml`. Keep `uv run ruff check` clean. Test
-placement, doubles, fixtures, and tolerances: `tests/README.md`.
+coverage floor in `pyproject.toml`, and keep `uv run ruff check` clean. See
+`tests/README.md` for test placement, doubles, fixtures, and tolerances.
 
 ## Working rules
 
-- Take scope from the user. Finish one slice, validate it, then move on.
-- Stay inside the requested change.
-- Comments and docs: short, explicit, high-signal.
-- No `Co-Authored-By` lines in commits.
-- Parallel agent sessions use git worktrees under `.worktrees/` (gitignored).
+- Stay inside the requested change. Finish one slice and validate it before
+  moving on.
+- Keep comments and docs short, explicit, and high-signal.
+- Omit `Co-Authored-By` lines in commits.
+- Put parallel agent sessions in git worktrees under `.worktrees/` (gitignored).
 
 ## Records
 
-`.agents/` and `plans/` hold finished history. Nothing there is active. Do not
-execute, extend, or add to them.
+`.agents/` and `plans/` hold finished history. Nothing there is active, so do
+not execute, extend, or add to them.
 
 ## Website
 
 The public site lives in `sites/mlx-speech/` of
-`appautomaton/appautomaton.github.io`; see `WEBSITE.md`. Do not recreate it
-here. Model guides stay in `docs/`.
+`appautomaton/appautomaton.github.io` (see `WEBSITE.md`). Do not recreate it
+here, and keep model guides in `docs/`.

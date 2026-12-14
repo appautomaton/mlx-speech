@@ -63,34 +63,52 @@ def test_window_bounded_attention_matches_dense_reference_across_boundary():
     query = mx.random.normal((1, 4, 70, 4))
     key = mx.random.normal((1, 2, 70, 4))
     value = mx.random.normal((1, 2, 70, 4))
+    mx.eval(query, key, value)
     scale = 0.5
-    actual = _sliding_window_attention(
-        query,
-        key,
-        value,
-        scale=scale,
-        sliding_window=64,
-        query_block_size=32,
-    )
+    boundary_indices = [0, 63, 64, 69]
 
-    repeated_key = _repeat_kv(key, 2)
-    repeated_value = _repeat_kv(value, 2)
-    scores = mx.matmul(query, repeated_key.transpose(0, 1, 3, 2)) * scale
-    mask = _make_additive_attention_mask(
-        query_len=70,
-        key_len=70,
-        query_offset=0,
-        dtype=mx.float32,
-        use_causal_mask=True,
-        sliding_window=64,
-    )
-    expected = mx.matmul(mx.softmax(scores + mask, axis=-1), repeated_value)
-    mx.eval(actual, expected)
+    def _run() -> tuple[mx.array, mx.array]:
+        actual = _sliding_window_attention(
+            query,
+            key,
+            value,
+            scale=scale,
+            sliding_window=64,
+            query_block_size=32,
+        )
+        repeated_key = _repeat_kv(key, 2)
+        repeated_value = _repeat_kv(value, 2)
+        scores = mx.matmul(query, repeated_key.transpose(0, 1, 3, 2)) * scale
+        mask = _make_additive_attention_mask(
+            query_len=70,
+            key_len=70,
+            query_offset=0,
+            dtype=mx.float32,
+            use_causal_mask=True,
+            sliding_window=64,
+        )
+        expected = mx.matmul(mx.softmax(scores + mask, axis=-1), repeated_value)
+        mx.eval(actual, expected)
+        return actual, expected
+
+    # Verify strict FP32 equivalence on CPU. On Apple M5 GPUs, MLX routes the
+    # small tail block (M=6) to FP32 gemv_wide while the dense reference (M=70)
+    # uses NAX GEMM, so the two GPU paths diverge by ~1e-3.
+    with mx.stream(mx.cpu):
+        cpu_actual, cpu_expected = _run()
     np.testing.assert_allclose(
-        np.asarray(actual)[:, :, [0, 63, 64, 69]],
-        np.asarray(expected)[:, :, [0, 63, 64, 69]],
+        np.asarray(cpu_actual)[:, :, boundary_indices],
+        np.asarray(cpu_expected)[:, :, boundary_indices],
         atol=2e-5,
         rtol=2e-5,
+    )
+
+    gpu_actual, gpu_expected = _run()
+    np.testing.assert_allclose(
+        np.asarray(gpu_actual)[:, :, boundary_indices],
+        np.asarray(gpu_expected)[:, :, boundary_indices],
+        atol=2e-3,
+        rtol=2e-3,
     )
 
 
